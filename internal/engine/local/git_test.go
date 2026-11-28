@@ -343,7 +343,7 @@ func TestGitService_Remove_CleansUpManagedClone(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, domain.SyncOK, svc.Status)
 
-	cloneDir := l.gitMgr.Dir(bareURL)
+	cloneDir := l.gitMgr.DirFor(domain.Source{Kind: domain.SourceGit, URL: bareURL, Ref: "main"})
 	require.DirExists(t, cloneDir)
 
 	require.NoError(t, l.Services().Remove(ctx, "order-service"))

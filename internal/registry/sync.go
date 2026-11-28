@@ -107,9 +107,10 @@ func (s *Syncer) SyncOneFromDisk(ctx context.Context, name string) (*domain.Serv
 //
 // For a git-sourced service (recorded the last time it was synced), it also
 // removes the managed clone via Manager.Remove, best effort, but only when
-// no other service remaining in the workspace shares the same URL -- so two
-// services pointing at the same repo (different Subdir/Ref) don't fight
-// over one clone.
+// no other service remaining in the workspace resolves to the same clone.
+// Clones are keyed on url, ref, and subdir (gitsrc.Manager.DirFor), so
+// removing one of several services registered from one repository leaves
+// the others' clones alone.
 func (s *Syncer) Remove(ctx context.Context, name string) error {
 	src, hadSource := s.sourceFor(name)
 
@@ -117,21 +118,23 @@ func (s *Syncer) Remove(ctx context.Context, name string) error {
 		return err
 	}
 
-	if hadSource && s.git != nil && src.Kind == domain.SourceGit && src.URL != "" && !s.urlStillInUse(src.URL, name) {
+	if hadSource && s.git != nil && src.Kind == domain.SourceGit && src.URL != "" && !s.cloneStillInUse(src, name) {
 		_ = s.git.Remove(src) // best effort: an orphaned clone costs disk, not correctness
 	}
 
 	return nil
 }
 
-// urlStillInUse reports whether any git-sourced workspace service other
-// than excludeName still points at url.
-func (s *Syncer) urlStillInUse(url, excludeName string) bool {
+// cloneStillInUse reports whether any git-sourced workspace service other
+// than excludeName still resolves to src's managed clone.
+func (s *Syncer) cloneStillInUse(src domain.Source, excludeName string) bool {
+	dir := s.git.DirFor(src)
 	for _, ref := range s.ws.Services {
 		if ref.Name == excludeName {
 			continue
 		}
-		if ref.Source.Kind == domain.SourceGit && ref.Source.URL == url {
+		other := ref.EffectiveSource()
+		if other.Kind == domain.SourceGit && s.git.DirFor(other) == dir {
 			return true
 		}
 	}
@@ -227,10 +230,9 @@ const (
 // there is no clone yet. It always returns a usable Service record; the
 // error return is nil only on full success.
 func (s *Syncer) syncRef(ctx context.Context, ref domain.ServiceRef, fetch bool) (domain.Service, error) {
-	// EffectiveSource flags a machine-local ref override (PLAN §34f item 2)
-	// so every gitsrc call below -- and whatever Remove later remembers via
-	// rememberSource -- resolves the override's own managed-clone directory
-	// instead of the one every other ref of this URL shares.
+	// EffectiveSource applies a machine-local ref override (PLAN §34f item
+	// 2) so every gitsrc call below -- and whatever Remove later remembers
+	// via rememberSource -- resolves the override ref's own managed clone.
 	ref.Source = ref.EffectiveSource()
 	s.rememberSource(ref.Name, ref.Source)
 

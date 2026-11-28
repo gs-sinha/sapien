@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,7 +312,10 @@ func TestSync_TagRef_UsesCheckoutNotReset(t *testing.T) {
 	assert.Equal(t, "v1\n", string(data))
 }
 
-func TestSync_SubdirChangeUpdatesSparseCheckout(t *testing.T) {
+// TestSync_SubdirChangeUsesItsOwnClone: changing a service's subdir moves
+// it to the clone for the new subdir, which checks that subdir out, and
+// leaves the old clone's tree as it was.
+func TestSync_SubdirChangeUsesItsOwnClone(t *testing.T) {
 	env := hermeticGitEnv(t)
 	bareDir, url := newBareRepo(t, env)
 	commitAndPush(t, bareDir, env, map[string]string{
@@ -328,8 +333,32 @@ func TestSync_SubdirChangeUpdatesSparseCheckout(t *testing.T) {
 	src.Subdir = "contract"
 	updated, _, err := m.Sync(context.Background(), src)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(co.Dir, "contract"), updated.PackageDir)
-	assert.FileExists(t, filepath.Join(co.Dir, "contract", "openapi.yaml"))
+	assert.NotEqual(t, co.Dir, updated.Dir)
+	assert.Equal(t, filepath.Join(m.DirFor(src), "contract"), updated.PackageDir)
+	assert.FileExists(t, filepath.Join(updated.PackageDir, "openapi.yaml"))
+	assert.FileExists(t, filepath.Join(co.Dir, "api", "openapi.yaml"), "the old subdir's clone is untouched")
+}
+
+// TestSync_RepairsNarrowedSparseCheckout: Sync resets a clone's
+// sparse-checkout to its subdir if something narrowed it to another one.
+func TestSync_RepairsNarrowedSparseCheckout(t *testing.T) {
+	env := hermeticGitEnv(t)
+	bareDir, url := newBareRepo(t, env)
+	commitAndPush(t, bareDir, env, map[string]string{
+		"api/openapi.yaml":      "api\n",
+		"contract/openapi.yaml": "contract\n",
+	}, "init")
+
+	m := testManager(t, env)
+	co, err := m.Ensure(context.Background(), gitSource(url))
+	require.NoError(t, err)
+	_, err = m.run(context.Background(), co.Dir, "sparse-checkout", "set", "contract")
+	require.NoError(t, err)
+	require.NoFileExists(t, filepath.Join(co.PackageDir, "openapi.yaml"))
+
+	_, _, err = m.Sync(context.Background(), gitSource(url))
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(co.PackageDir, "openapi.yaml"))
 }
 
 func TestRemove(t *testing.T) {
@@ -392,42 +421,243 @@ func TestList(t *testing.T) {
 	assert.True(t, list[0].URL < list[1].URL)
 }
 
-// TestDirFor_NoOverride_SameAsDir: a Source with no ref override resolves
-// to the same directory as Dir(url) -- unaffected by DirFor's introduction.
-func TestDirFor_NoOverride_SameAsDir(t *testing.T) {
-	m := testManager(t, hermeticGitEnv(t))
-	src := gitSource("git@example.com:org/repo.git")
-	src.Ref = "main"
-	assert.Equal(t, m.Dir(src.URL), m.DirFor(src))
-}
-
-// TestDirFor_Override_SeparateDirectory: a Source whose ref carries a local
-// override resolves to a different directory than the plain URL clone, and
-// two different overridden refs of the same URL resolve to two different
-// directories from each other too.
-func TestDirFor_Override_SeparateDirectory(t *testing.T) {
+// TestDirFor_KeysOnURLRefAndSubdir: every Source that would put different
+// files in the working tree gets its own clone directory -- a different
+// url, ref (overridden or not), or subdir -- while spellings of one subdir
+// share one.
+func TestDirFor_KeysOnURLRefAndSubdir(t *testing.T) {
 	m := testManager(t, hermeticGitEnv(t))
 	url := "git@example.com:org/repo.git"
 
-	plain := gitSource(url)
-	plain.Ref = "main"
+	src := func(ref, subdir string, overridden bool) domain.Source {
+		s := gitSource(url)
+		s.Ref, s.Subdir, s.RefOverridden = ref, subdir, overridden
+		return s
+	}
 
-	overrideA := gitSource(url)
-	overrideA.Ref = "feature-a"
-	overrideA.RefOverridden = true
+	base := m.DirFor(src("main", "", false))
+	assert.Equal(t, m.Dir(url), m.DirFor(src("", "", false)))
+	assert.Equal(t, base, m.DirFor(src("main", "api", false)), `"" and "api" are the same subdir`)
+	assert.Equal(t, base, m.DirFor(src("main", "/api/", false)))
 
-	overrideB := gitSource(url)
-	overrideB.Ref = "feature-b"
-	overrideB.RefOverridden = true
+	dirs := map[string]string{
+		"main api":         base,
+		"default ref":      m.DirFor(src("", "", false)),
+		"other ref":        m.DirFor(src("stage", "", false)),
+		"api/auth":         m.DirFor(src("main", "api/auth", false)),
+		"api/org":          m.DirFor(src("main", "api/org", false)),
+		"override feature": m.DirFor(src("feature-a", "", true)),
+		"other url":        m.DirFor(domain.Source{Kind: domain.SourceGit, URL: "git@example.com:org/other.git", Ref: "main"}),
+	}
+	seen := map[string]string{}
+	for name, d := range dirs {
+		if prev, dup := seen[d]; dup {
+			t.Errorf("%s and %s share clone directory %s", prev, name, d)
+		}
+		seen[d] = name
+	}
 
-	dirPlain := m.DirFor(plain)
-	dirA := m.DirFor(overrideA)
-	dirB := m.DirFor(overrideB)
+	assert.Equal(t, m.DirFor(src("main", "api/org", false)), m.DirFor(src("main", "api/org/", false)))
+	assert.Contains(t, filepath.Base(dirs["api/org"]), "repo-api-org", "a non-default subdir shows in the directory name")
+}
 
-	assert.Equal(t, m.Dir(url), dirPlain)
-	assert.NotEqual(t, dirPlain, dirA)
-	assert.NotEqual(t, dirPlain, dirB)
-	assert.NotEqual(t, dirA, dirB)
+// TestSync_SameRepoDifferentSubdirs_SeparateClones: two Sources from one
+// repository and ref with different subdirs each get their own clone, and
+// syncing one never hides the other's package -- the bug where one shared
+// clone's sparse-checkout held only the last-synced subdir.
+func TestSync_SameRepoDifferentSubdirs_SeparateClones(t *testing.T) {
+	env := hermeticGitEnv(t)
+	bareDir, url := newBareRepo(t, env)
+	commitAndPush(t, bareDir, env, map[string]string{
+		"api/auth/openapi.yaml": "auth\n",
+		"api/org/openapi.yaml":  "org\n",
+	}, "init")
+
+	m := testManager(t, env)
+	ctx := context.Background()
+
+	auth := gitSource(url)
+	auth.Ref, auth.Subdir = "main", "api/auth"
+	org := gitSource(url)
+	org.Ref, org.Subdir = "main", "api/org"
+
+	authCo, _, err := m.Sync(ctx, auth)
+	require.NoError(t, err)
+	orgCo, _, err := m.Sync(ctx, org)
+	require.NoError(t, err)
+	require.NotEqual(t, authCo.Dir, orgCo.Dir)
+
+	// Again, in both orders, then resolve without fetching (a restart).
+	for _, src := range []domain.Source{auth, org, auth} {
+		_, _, err := m.Sync(ctx, src)
+		require.NoError(t, err)
+	}
+	for _, c := range []struct {
+		src  domain.Source
+		want string
+	}{{auth, "auth\n"}, {org, "org\n"}} {
+		co, err := m.Ensure(ctx, c.src)
+		require.NoError(t, err)
+		data, err := os.ReadFile(filepath.Join(co.PackageDir, "openapi.yaml"))
+		require.NoError(t, err, c.src.Subdir)
+		assert.Equal(t, c.want, string(data))
+	}
+
+	list, err := m.List()
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+}
+
+// TestSync_ConcurrentSyncsOfOneClone: concurrent Syncs and Ensures of the
+// same Source take turns on its clone instead of running git commands in
+// it at once (which fails with "index.lock: File exists", exit status 128).
+func TestSync_ConcurrentSyncsOfOneClone(t *testing.T) {
+	env := hermeticGitEnv(t)
+	bareDir, url := newBareRepo(t, env)
+	commitAndPush(t, bareDir, env, map[string]string{
+		"api/auth/openapi.yaml": "auth\n",
+		"api/org/openapi.yaml":  "org\n",
+	}, "init")
+
+	m := testManager(t, env)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	errc := make(chan error, 20)
+	for i := 0; i < 10; i++ {
+		src := gitSource(url)
+		src.Ref = "main"
+		src.Subdir = []string{"api/auth", "api/org"}[i%2]
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%3 == 0 {
+				_, err := m.Ensure(ctx, src)
+				errc <- err
+				return
+			}
+			_, _, err := m.Sync(ctx, src)
+			errc <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errc)
+	for err := range errc {
+		assert.NoError(t, err)
+	}
+}
+
+// TestLockClone_HonorsContext: a caller waiting on a clone another caller
+// holds gives up when its context ends.
+func TestLockClone_HonorsContext(t *testing.T) {
+	m := testManager(t, hermeticGitEnv(t))
+	dir := m.Dir("file:///some/repo.git")
+
+	unlock, err := m.lockClone(context.Background(), dir)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = m.lockClone(ctx, dir)
+	require.Error(t, err)
+	assert.Equal(t, errs.Cancelled, errs.CodeOf(err))
+
+	unlock()
+	unlock2, err := m.lockClone(context.Background(), dir)
+	require.NoError(t, err)
+	unlock2()
+}
+
+// TestLockFile_ExcludesAnotherHolder: the file lock alone (what a second
+// process would contend on) is exclusive.
+func TestLockFile_ExcludesAnotherHolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no file lock on windows")
+	}
+	path := filepath.Join(t.TempDir(), "clone.lock")
+	release, err := lockFile(context.Background(), path)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err = lockFile(ctx, path)
+	require.Error(t, err)
+	assert.Equal(t, errs.Cancelled, errs.CodeOf(err))
+
+	release()
+	release2, err := lockFile(context.Background(), path)
+	require.NoError(t, err)
+	release2()
+}
+
+// TestSync_RemovesStaleIndexLock: an index.lock left by a git that died
+// mid-command no longer fails every later sync with exit status 128; a
+// fresh one (possibly a live git) is left alone.
+func TestSync_RemovesStaleIndexLock(t *testing.T) {
+	env := hermeticGitEnv(t)
+	bareDir, url := newBareRepo(t, env)
+	commitAndPush(t, bareDir, env, map[string]string{"api/openapi.yaml": "v1\n"}, "init")
+
+	m := testManager(t, env)
+	ctx := context.Background()
+	src := gitSource(url)
+	co, err := m.Ensure(ctx, src)
+	require.NoError(t, err)
+
+	lock := filepath.Join(co.Dir, ".git", "index.lock")
+
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+	_, _, err = m.Sync(ctx, src)
+	require.Error(t, err, "a fresh index.lock is not ours to remove")
+	assert.FileExists(t, lock)
+
+	old := time.Now().Add(-2 * staleIndexLockAge)
+	require.NoError(t, os.Chtimes(lock, old, old))
+	_, _, err = m.Sync(ctx, src)
+	require.NoError(t, err)
+	assert.NoFileExists(t, lock)
+}
+
+// TestEnsure_AdoptsLegacyURLKeyedClone: a clone in the url-keyed directory
+// releases up to 1.5.0 used is moved to its new directory when it holds
+// exactly the Source's package, instead of cloning again; a Source with
+// another subdir clones fresh and leaves it alone.
+func TestEnsure_AdoptsLegacyURLKeyedClone(t *testing.T) {
+	env := hermeticGitEnv(t)
+	bareDir, url := newBareRepo(t, env)
+	sha := commitAndPush(t, bareDir, env, map[string]string{
+		"api/auth/openapi.yaml": "auth\n",
+		"api/org/openapi.yaml":  "org\n",
+	}, "init")
+
+	m := testManager(t, env)
+	ctx := context.Background()
+
+	org := gitSource(url)
+	org.Ref, org.Subdir = "main", "api/org"
+	auth := gitSource(url)
+	auth.Ref, auth.Subdir = "main", "api/auth"
+
+	// Lay out what 1.5.0 left: one clone at the url-keyed directory, its
+	// sparse-checkout and sapien.json naming the last-synced subdir.
+	legacy := m.legacyDirFor(org)
+	require.NoError(t, m.clone(ctx, url, legacy, "api/org"))
+	_, err := m.run(ctx, legacy, "checkout", "main")
+	require.NoError(t, err)
+	require.NoError(t, writeMeta(legacy, repoMeta{URL: url, Ref: "main", Subdir: "api/org"}))
+
+	authCo, err := m.Ensure(ctx, auth)
+	require.NoError(t, err)
+	assert.NotEqual(t, legacy, authCo.Dir)
+	assert.DirExists(t, legacy, "a clone of another subdir is not adopted")
+	assert.FileExists(t, filepath.Join(authCo.PackageDir, "openapi.yaml"))
+
+	orgCo, err := m.Ensure(ctx, org)
+	require.NoError(t, err)
+	assert.Equal(t, m.DirFor(org), orgCo.Dir)
+	assert.Equal(t, sha, orgCo.Commit)
+	assert.NoDirExists(t, legacy, "the matching clone is moved, not copied")
+	assert.FileExists(t, filepath.Join(orgCo.PackageDir, "openapi.yaml"))
 }
 
 // TestEnsureSync_RefOverride_UsesSeparateClone: Ensure/Sync with an

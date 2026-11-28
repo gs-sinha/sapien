@@ -4,9 +4,12 @@
 // credential helpers apply unmodified and Sapien stores no credentials
 // (PLAN §2.2, §18, §28).
 //
-// A Manager keeps one sparse, blobless clone per remote URL under its cache
-// directory (default "~/.sapien/repos"), checked out at a resolved ref
-// (branch, tag, or commit). Ensure creates that clone on first use and
+// A Manager keeps one sparse, blobless clone per (remote URL, ref, subdir)
+// under its cache directory (default "~/.sapien/repos"), checked out at a
+// resolved ref (branch, tag, or commit). Every git command a Manager runs
+// in a clone holds that clone's lock, so concurrent syncs of one clone
+// (the daemon's startup or periodic sync beside a user's, or a CLI beside
+// the daemon) run one after another. Ensure creates that clone on first use and
 // simply resolves it thereafter; Sync fetches and updates it to the
 // configured ref, reporting whether the resolved commit moved.
 package gitsrc
@@ -19,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -36,6 +40,10 @@ const defaultTimeout = 60 * time.Second
 // Options.CloneTimeout is not set: cloning a large repository over a slow
 // link takes far longer than an ordinary git invocation.
 const defaultCloneTimeout = 10 * time.Minute
+
+// gitWaitDelay is how long a cancelled git invocation gets to exit after
+// being interrupted before it is killed.
+const gitWaitDelay = 5 * time.Second
 
 // defaultSubdir is the package directory used when a Source does not
 // declare one (PLAN §7, §18).
@@ -73,6 +81,7 @@ type Manager struct {
 	cloneTimeout time.Duration
 	logger       *slog.Logger
 	env          []string
+	locks        *cloneLocks
 }
 
 // New builds a Manager from opts, applying defaults for every unset field.
@@ -113,38 +122,61 @@ func New(opts Options) *Manager {
 		cloneTimeout: cloneTimeout,
 		logger:       logger,
 		env:          append([]string(nil), opts.Env...),
+		locks:        newCloneLocks(),
 	}
 }
 
-// Dir returns the managed clone directory for url: a stable path derived
-// from a content hash of url plus a human-readable slug of its repository
-// name, so cache directories are both collision-resistant and legible in a
-// directory listing. It does not touch the filesystem or require url to
-// exist; the same url always yields the same Dir.
+// Dir is DirFor for a git Source with only url set: the remote's default
+// branch and the default "api" subdirectory.
 func (m *Manager) Dir(url string) string {
-	sum := sha1.Sum([]byte(url)) //nolint:gosec // see the import comment above.
+	return m.DirFor(domain.Source{Kind: domain.SourceGit, URL: url})
+}
+
+// DirFor returns the managed clone directory for src: a stable path under
+// the cache directory derived from a content hash of everything that
+// decides what the clone holds -- url, ref, and subdir -- plus a
+// human-readable slug of the repository name (and of subdir, when it is
+// not the default), so cache directories are both collision-resistant and
+// legible in a directory listing. It does not touch the filesystem.
+//
+// Keying on all three makes every clone single-owner. A clone used to be
+// keyed on url alone (url+"@"+ref for a local ref override), so services
+// registered from one repository with different subdirs or refs shared one
+// working tree, and each sync narrowed its sparse-checkout to its own
+// subdir or reset it to its own ref, hiding every other service's package
+// until that one synced again (the "no API package found" after a daemon
+// restart). Two Sources that differ only in how they spell the subdir
+// ("api/org/" and "api/org") share a directory. Ensure, Sync, and Remove
+// all resolve a clone's directory through this, so they stay consistent
+// for the same Source.
+func (m *Manager) DirFor(src domain.Source) string {
+	subdir := normalizeSubdir(src.Subdir)
+	sum := sha1.Sum([]byte(src.URL + "\x00" + src.Ref + "\x00" + subdir)) //nolint:gosec // see the import comment above.
 	hash := hex.EncodeToString(sum[:])[:16]
 
-	slug := repoSlug(url)
+	slug := repoSlug(src.URL)
 	if slug == "" {
 		slug = "repo"
+	}
+	if subdir != defaultSubdir {
+		if s := slugify(subdir); s != "" {
+			slug += "-" + s
+		}
 	}
 
 	return filepath.Join(m.cacheDir, hash+"-"+slug)
 }
 
-// DirFor is Dir(src.URL), except when src.RefOverridden is set (PLAN §34f
-// item 2: a machine-local `ref:` override, domain.ServiceRef.EffectiveSource)
-// -- then it hashes url+"@"+ref instead, giving the overridden ref its own
-// cache directory so it never thrashes -- or is thrashed by -- the clone
-// every other ref of the same URL shares. Ensure, Sync, and Remove all
-// resolve a clone's directory through this, not Dir, so the two stay
-// consistent for the same Source.
-func (m *Manager) DirFor(src domain.Source) string {
-	if !src.RefOverridden || src.Ref == "" {
-		return m.Dir(src.URL)
+// legacyDirFor is where releases up to 1.5.0 kept src's clone: hashed on
+// url alone, or on url+"@"+ref for a local ref override. Ensure adopts a
+// clone found there when it holds exactly src's package (see adoptLegacy),
+// so upgrading does not re-clone every repository.
+func (m *Manager) legacyDirFor(src domain.Source) string {
+	key := src.URL
+	if src.RefOverridden && src.Ref != "" {
+		key = src.URL + "@" + src.Ref
 	}
-	sum := sha1.Sum([]byte(src.URL + "@" + src.Ref)) //nolint:gosec // see the import comment above.
+	sum := sha1.Sum([]byte(key)) //nolint:gosec // see the import comment above.
 	hash := hex.EncodeToString(sum[:])[:16]
 
 	slug := repoSlug(src.URL)
@@ -153,6 +185,17 @@ func (m *Manager) DirFor(src domain.Source) string {
 	}
 
 	return filepath.Join(m.cacheDir, hash+"-"+slug)
+}
+
+// normalizeSubdir returns subdir in the one spelling DirFor, Ensure, and
+// Sync agree on: slash-separated, cleaned, with no leading or trailing
+// slash, and "api" when blank.
+func normalizeSubdir(subdir string) string {
+	s := strings.Trim(path.Clean("/"+filepath.ToSlash(subdir)), "/")
+	if s == "" {
+		return defaultSubdir
+	}
+	return s
 }
 
 // scpLikeGitURL matches the scp-like git remote syntax "[user@]host:path"
@@ -253,6 +296,14 @@ func (m *Manager) runTimeout(ctx context.Context, timeout time.Duration, dir str
 		cmd.Dir = dir
 	}
 	cmd.Env = buildEnv(m.env)
+	// On timeout or cancellation, interrupt git instead of killing it:
+	// git removes its own lock files (.git/index.lock, ...) on SIGINT, but
+	// SIGKILL -- exec's default -- leaves them behind, and every later git
+	// command in that clone then exits 128 ("Unable to create
+	// '.git/index.lock': File exists"). WaitDelay kills it if it does not
+	// exit promptly.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = gitWaitDelay
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

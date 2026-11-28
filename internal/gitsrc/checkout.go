@@ -42,6 +42,7 @@ type repoMeta struct {
 // use Sync to bring it up to date. src.Subdir defaults to "api"; src.Ref
 // defaults to the remote's default branch, resolved once at clone time (or,
 // for a clone predating Sapien, on first Ensure) and remembered afterward.
+// It holds the clone's lock throughout (see lockClone).
 func (m *Manager) Ensure(ctx context.Context, src domain.Source) (*Checkout, error) {
 	subdir, err := validateGitSource(src)
 	if err != nil {
@@ -49,7 +50,21 @@ func (m *Manager) Ensure(ctx context.Context, src domain.Source) (*Checkout, err
 	}
 
 	dir := m.DirFor(src)
+	unlock, err := m.lockClone(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	return m.ensureLocked(ctx, src, dir, subdir)
+}
+
+// ensureLocked is Ensure for a caller already holding dir's clone lock.
+func (m *Manager) ensureLocked(ctx context.Context, src domain.Source, dir, subdir string) (*Checkout, error) {
 	fresh := !isGitRepo(dir)
+	if fresh && m.adoptLegacy(ctx, src, dir, subdir) {
+		fresh = false
+	}
 
 	if fresh {
 		if err := m.clone(ctx, src.URL, dir, subdir); err != nil {
@@ -102,7 +117,9 @@ func (m *Manager) Ensure(ctx context.Context, src domain.Source) (*Checkout, err
 // does not exist yet, which always reports changed=true. Otherwise changed
 // reports whether the resolved commit moved. A clone with modified tracked
 // files is never reset: Sync fails with errs.ServiceSource and leaves the
-// modifications in place (see the guard below).
+// modifications in place (see the guard below). It holds the clone's lock
+// throughout (see lockClone), so two syncs of one clone never interleave
+// their git commands.
 func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool, error) {
 	subdir, err := validateGitSource(src)
 	if err != nil {
@@ -110,14 +127,21 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 	}
 
 	dir := m.DirFor(src)
+	unlock, err := m.lockClone(ctx, dir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 
 	if !isGitRepo(dir) {
-		co, err := m.Ensure(ctx, src)
+		co, err := m.ensureLocked(ctx, src, dir, subdir)
 		if err != nil {
 			return nil, false, err
 		}
 		return co, true, nil
 	}
+
+	m.clearStaleIndexLock(dir)
 
 	before, err := m.currentCommit(ctx, dir)
 	if err != nil {
@@ -147,7 +171,9 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 			WithHint("this clone is a cache that Sapien resets on every sync; move the edits to a checkout of your own and read the service from it with `sapien service bind <name> <path>`, or discard them with `git -C " + dir + " checkout -- .`")
 	}
 
-	// Keep sparse-checkout in sync in case Subdir changed since the clone.
+	// Keep sparse-checkout in sync in case the clone was made, or adopted
+	// from the old url-keyed layout, with another subdir. DirFor keys on
+	// the subdir, so this is normally a no-op.
 	if _, err := m.run(ctx, dir, "sparse-checkout", "set", subdir); err != nil {
 		return nil, false, withDetail(err, "url", src.URL)
 	}
@@ -194,12 +220,17 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 	}, before != after, nil
 }
 
-// Remove deletes the managed clone for src (DirFor(src), PLAN §34f item 2 --
-// so removing an override-keyed clone never touches the one every other ref
-// of the same URL shares, and vice versa), if any. Removing a clone that
-// does not exist is not an error.
+// Remove deletes the managed clone for src (DirFor(src): only the clone of
+// this url, ref, and subdir, never another service's clone of the same
+// repository), if any, waiting for any sync of it to finish first.
+// Removing a clone that does not exist is not an error.
 func (m *Manager) Remove(src domain.Source) error {
 	dir := m.DirFor(src)
+	unlock, err := m.lockClone(context.Background(), dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := os.RemoveAll(dir); err != nil {
 		return errs.Wrap(errs.Internal, err, "removing managed clone %s", dir)
 	}
@@ -265,11 +296,43 @@ func validateGitSource(src domain.Source) (string, error) {
 			WithDetail("url", src.URL).
 			WithHint("git sources must be an SSH, HTTPS, git://, or file:// URL")
 	}
-	subdir := src.Subdir
-	if subdir == "" {
-		subdir = defaultSubdir
+	return normalizeSubdir(src.Subdir), nil
+}
+
+// adoptLegacy moves the clone that releases up to 1.5.0 kept for src
+// (legacyDirFor) to dir, when it holds exactly src's package: same url,
+// same subdir, and the same ref (any ref, for a Source that leaves it to
+// the remote's default). It reports whether dir now holds a clone. A clone
+// that does not match is left where it is for whichever Source does match
+// it; anything that goes wrong just means a fresh clone. The caller holds
+// dir's clone lock.
+func (m *Manager) adoptLegacy(ctx context.Context, src domain.Source, dir, subdir string) bool {
+	legacy := m.legacyDirFor(src)
+	if legacy == dir || !isGitRepo(legacy) {
+		return false
 	}
-	return subdir, nil
+	meta, ok := readMeta(legacy)
+	if !ok || meta.URL != src.URL || normalizeSubdir(meta.Subdir) != subdir {
+		return false
+	}
+	if src.Ref != "" && meta.Ref != src.Ref {
+		return false
+	}
+	if err := os.Rename(legacy, dir); err != nil {
+		return false
+	}
+	// The old layout wrote a Source's subdir into sapien.json even when
+	// another service's sync had last narrowed the sparse-checkout, so the
+	// two can disagree: set it.
+	m.clearStaleIndexLock(dir)
+	if _, err := m.run(ctx, dir, "sparse-checkout", "set", subdir); err != nil {
+		_ = os.RemoveAll(dir)
+		return false
+	}
+	if m.logger != nil {
+		m.logger.Info("gitsrc: moved a managed clone to its per-subdir directory", "from", legacy, "to", dir)
+	}
+	return true
 }
 
 // clone creates a fresh, blobless, checkout-less clone of url at dir, then

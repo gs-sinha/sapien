@@ -6,6 +6,28 @@ and phase numbers refer to PLAN.md §34's roadmap.
 
 ## [Unreleased]
 
+### Fixed
+- **Services from one repository no longer hide each other's packages.**
+  Managed clones were keyed on the repository URL alone, so services
+  registered from one repo with different `subdir`s (or different refs)
+  shared one clone, and each sync narrowed its sparse-checkout to its own
+  subdir: after a full sync or a daemon restart only the last-synced
+  service resolved, and the rest failed with `no API package found under
+  .../api/<x>`. Clones are now keyed on (url, ref, subdir), so each such
+  service has its own; removing one no longer deletes the clone another
+  still reads. An existing clone that matches a service exactly is moved
+  to its new directory on first use instead of being cloned again.
+- **Concurrent syncs of one managed clone take turns.** Every git command
+  Sapien runs in a managed clone holds a per-clone lock (in-process and a
+  file lock beside the clone), so the daemon's startup or periodic sync,
+  a user's sync, and a CLI's own engine never run git in one clone at once.
+- **A leftover `.git/index.lock` no longer breaks a clone for good.** A
+  timed-out git is now interrupted, so it removes its own lock files,
+  instead of killed; and Sync removes an `index.lock` older than two
+  minutes, which no live Sapien git command can own. Either case used to
+  fail every later sync with `git sparse-checkout set api failed: exit
+  status 128`.
+
 ## [1.5.0] - 2026-10-09
 
 ### Added
