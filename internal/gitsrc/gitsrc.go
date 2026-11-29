@@ -9,9 +9,11 @@
 // resolved ref (branch, tag, or commit). Every git command a Manager runs
 // in a clone holds that clone's lock, so concurrent syncs of one clone
 // (the daemon's startup or periodic sync beside a user's, or a CLI beside
-// the daemon) run one after another. Ensure creates that clone on first use and
-// simply resolves it thereafter; Sync fetches and updates it to the
-// configured ref, reporting whether the resolved commit moved.
+// the daemon) run one after another. owners.json in the cache directory
+// records which workspace services use each clone (owners.go). Ensure
+// creates that clone on first use and simply resolves it thereafter; Sync
+// fetches and updates it to the configured ref, reporting whether the
+// resolved commit moved.
 package gitsrc
 
 import (
@@ -81,7 +83,6 @@ type Manager struct {
 	cloneTimeout time.Duration
 	logger       *slog.Logger
 	env          []string
-	locks        *cloneLocks
 }
 
 // New builds a Manager from opts, applying defaults for every unset field.
@@ -122,7 +123,6 @@ func New(opts Options) *Manager {
 		cloneTimeout: cloneTimeout,
 		logger:       logger,
 		env:          append([]string(nil), opts.Env...),
-		locks:        newCloneLocks(),
 	}
 }
 
@@ -145,7 +145,10 @@ func (m *Manager) Dir(url string) string {
 // working tree, and each sync narrowed its sparse-checkout to its own
 // subdir or reset it to its own ref, hiding every other service's package
 // until that one synced again (the "no API package found" after a daemon
-// restart). Two Sources that differ only in how they spell the subdir
+// restart). A service whose ref or subdir is edited resolves to a new
+// directory; the Manager moves its old clone there rather than cloning
+// again, and deletes clones no service uses (owners.go). Two Sources that
+// differ only in how they spell the subdir
 // ("api/org/" and "api/org") share a directory. Ensure, Sync, and Remove
 // all resolve a clone's directory through this, so they stay consistent
 // for the same Source.

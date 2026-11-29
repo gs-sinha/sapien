@@ -26,7 +26,23 @@ type Source struct {
 	// its own managed-clone cache directory so two refs of one URL never
 	// thrash a single clone.
 	RefOverridden bool `yaml:"-" json:"-"`
+	// Owner names the workspace service this Source belongs to, for a git
+	// source handed to gitsrc: the Manager records which services use each
+	// managed clone, so it can move a service's clone when its ref or
+	// subdir changes and delete a clone no service uses any more. Never
+	// persisted; set by Workspace.ServiceSource. Zero for a use that
+	// should not count as ownership (a one-off build, a test).
+	Owner SourceOwner `yaml:"-" json:"-"`
 }
+
+// SourceOwner identifies one service in one workspace.
+type SourceOwner struct {
+	Workspace string `json:"workspace"` // the workspace's directory (Workspace.Dir)
+	Service   string `json:"service"`   // the service's name in that workspace
+}
+
+// IsZero reports whether o names no service.
+func (o SourceOwner) IsZero() bool { return o.Workspace == "" || o.Service == "" }
 
 // SyncStatus is the indexing state of a service.
 type SyncStatus string

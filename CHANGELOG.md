@@ -16,10 +16,21 @@ and phase numbers refer to PLAN.md §34's roadmap.
   .../api/<x>`. Clones are now keyed on (url, ref, subdir), so each such
   service has its own; removing one no longer deletes the clone another
   still reads. An existing clone that matches a service exactly is moved
-  to its new directory on first use instead of being cloned again.
+  to its new directory on first use instead of being cloned again; a
+  service with no `ref` takes one over only if it recorded the remote's
+  default branch, since 1.5.0 recorded whichever service's ref synced
+  last.
+- **Managed clones are cleaned up.** `~/.sapien/repos/owners.json` records
+  which workspace services use each clone. Editing a service's `ref` or
+  `subdir` moves its clone instead of cloning again; a clone is deleted
+  when no service in any workspace uses it (on `service remove`, or on the
+  workspace's next full sync when a service was dropped from the workspace
+  file by hand); and a clone nobody owns -- such as a 1.5.0 clone no
+  service took over -- is deleted after 14 days unused. Lock files live in
+  `~/.sapien/repos/.locks/` and go with their clones.
 - **Concurrent syncs of one managed clone take turns.** Every git command
   Sapien runs in a managed clone holds a per-clone lock (in-process and a
-  file lock beside the clone), so the daemon's startup or periodic sync,
+  file lock), so the daemon's startup or periodic sync,
   a user's sync, and a CLI's own engine never run git in one clone at once.
 - **A leftover `.git/index.lock` no longer breaks a clone for good.** A
   timed-out git is now interrupted, so it removes its own lock files,

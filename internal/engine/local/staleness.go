@@ -243,7 +243,7 @@ func (l *Local) computeFingerprint(ctx context.Context, ref domain.ServiceRef) (
 		if l.gitMgr == nil {
 			return "", errNotFingerprintable
 		}
-		checkout, err := l.gitMgr.Ensure(ctx, ref.EffectiveSource())
+		checkout, err := l.gitMgr.Ensure(ctx, l.ws.ServiceSource(ref))
 		if err != nil {
 			return "", err
 		}

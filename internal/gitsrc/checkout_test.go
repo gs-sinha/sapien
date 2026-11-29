@@ -575,19 +575,35 @@ func TestLockFile_ExcludesAnotherHolder(t *testing.T) {
 		t.Skip("no file lock on windows")
 	}
 	path := filepath.Join(t.TempDir(), "clone.lock")
-	release, err := lockFile(context.Background(), path)
+	release, ok, err := lockFile(context.Background(), path, true)
 	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, ok, err = lockFile(context.Background(), path, false)
+	require.NoError(t, err)
+	assert.False(t, ok, "a held lock cannot be tried")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	_, err = lockFile(ctx, path)
+	_, _, err = lockFile(ctx, path, true)
 	require.Error(t, err)
 	assert.Equal(t, errs.Cancelled, errs.CodeOf(err))
 
+	// A waiter that opened the file before its holder deleted it must end
+	// up holding the file now at the path, not the deleted one.
+	waited := make(chan func(), 1)
+	go func() {
+		r, _, _ := lockFile(context.Background(), path, true)
+		waited <- r
+	}()
+	time.Sleep(3 * lockPollInterval)
+	require.NoError(t, os.Remove(path))
 	release()
-	release2, err := lockFile(context.Background(), path)
+	r := <-waited
+	_, ok, err = lockFile(context.Background(), path, false)
 	require.NoError(t, err)
-	release2()
+	assert.False(t, ok, "the waiter holds the file now at the path")
+	r()
 }
 
 // TestSync_RemovesStaleIndexLock: an index.lock left by a git that died

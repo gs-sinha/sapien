@@ -98,7 +98,7 @@ func (l *Local) resolvePackageRootForWatch(ref domain.ServiceRef) (string, error
 		if l.gitMgr == nil {
 			return "", errNotFingerprintable
 		}
-		checkout, err := l.gitMgr.Ensure(context.Background(), ref.EffectiveSource())
+		checkout, err := l.gitMgr.Ensure(context.Background(), l.ws.ServiceSource(ref))
 		if err != nil {
 			return "", err
 		}

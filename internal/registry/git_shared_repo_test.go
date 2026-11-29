@@ -174,3 +174,57 @@ func TestSyncer_Remove_SharedRepo_KeepsOtherSubdirsClone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.SyncOK, svc.Status)
 }
+
+// TestSyncer_EditedSubdir_MovesClone: editing a service's subdir in the
+// workspace file and syncing moves that service's clone to its new
+// directory; the old one is gone, and the service is ok.
+func TestSyncer_EditedSubdir_MovesClone(t *testing.T) {
+	env := hermeticGitEnv(t)
+	ws, _ := monorepoWorkspace(t, env)
+	writeFile(t, filepath.Join(ws.Dir, domain.WorkspaceFileName), "version: 1\nname: w\n")
+	ws.Services = ws.Services[:1] // settings-auth only
+	m := gitManager(t, env)
+	ctx := context.Background()
+
+	s := registry.NewSyncer(ws, &fakeIndexer{}, nil).WithGit(m)
+	_, err := s.SyncOne(ctx, "settings-auth")
+	require.NoError(t, err)
+	oldDir := m.DirFor(ws.Services[0].Source)
+	require.DirExists(t, oldDir)
+
+	ws.Services[0].Source.Subdir = "api/org"
+	svc, err := s.SyncOne(ctx, "settings-auth")
+	require.NoError(t, err)
+	assert.Equal(t, domain.SyncOK, svc.Status, svc.Error)
+
+	assert.NoDirExists(t, oldDir)
+	list, err := m.List()
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "api/org", list[0].Subdir)
+}
+
+// TestSyncer_SyncAll_DeletesCloneOfServiceDroppedFromWorkspace: a service
+// taken out of the workspace file without `sapien service remove` (an
+// edit while no daemon ran) loses its clone on the next full sync.
+func TestSyncer_SyncAll_DeletesCloneOfServiceDroppedFromWorkspace(t *testing.T) {
+	env := hermeticGitEnv(t)
+	ws, _ := monorepoWorkspace(t, env)
+	writeFile(t, filepath.Join(ws.Dir, domain.WorkspaceFileName), "version: 1\nname: w\n")
+	m := gitManager(t, env)
+	ctx := context.Background()
+
+	_, err := registry.NewSyncer(ws, &fakeIndexer{}, nil).WithGit(m).SyncAll(ctx)
+	require.NoError(t, err)
+	authDir := m.DirFor(ws.Services[0].Source)
+	orgDir := m.DirFor(ws.Services[1].Source)
+
+	ws.Services = ws.Services[1:]
+	all, err := registry.NewSyncer(ws, &fakeIndexer{}, nil).WithGit(m).SyncAll(ctx)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	assert.Equal(t, domain.SyncOK, all[0].Status)
+
+	assert.NoDirExists(t, authDir)
+	assert.DirExists(t, orgDir)
+}

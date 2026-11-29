@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -56,24 +57,37 @@ func (m *Manager) Ensure(ctx context.Context, src domain.Source) (*Checkout, err
 	}
 	defer unlock()
 
-	return m.ensureLocked(ctx, src, dir, subdir)
+	co, _, err := m.ensureLocked(ctx, src, dir, subdir)
+	return co, err
 }
 
 // ensureLocked is Ensure for a caller already holding dir's clone lock.
-func (m *Manager) ensureLocked(ctx context.Context, src domain.Source, dir, subdir string) (*Checkout, error) {
-	fresh := !isGitRepo(dir)
-	if fresh && m.adoptLegacy(ctx, src, dir, subdir) {
-		fresh = false
-	}
-
-	if fresh {
-		if err := m.clone(ctx, src.URL, dir, subdir); err != nil {
-			return nil, err
+// When dir holds no clone it puts one there: src.Owner's own clone from
+// before its ref or subdir changed (relocate), else a matching clone from
+// the url-keyed layout of releases up to 1.5.0 (adoptLegacy), else a fresh
+// clone. reused reports one of the first two, which have not been fetched
+// for src yet.
+func (m *Manager) ensureLocked(ctx context.Context, src domain.Source, dir, subdir string) (co *Checkout, reused bool, err error) {
+	placed := !isGitRepo(dir)
+	if placed {
+		switch {
+		case m.relocate(ctx, src, dir), m.adoptLegacy(ctx, src, dir, subdir):
+			reused = true
+			m.clearStaleIndexLock(dir)
+			if _, err := m.run(ctx, dir, "sparse-checkout", "set", subdir); err != nil {
+				return nil, false, withDetail(err, "url", src.URL)
+			}
+		default:
+			if err := m.clone(ctx, src.URL, dir, subdir); err != nil {
+				return nil, false, err
+			}
 		}
 	}
 
 	ref := src.Ref
-	if ref == "" {
+	if ref == "" && !placed {
+		// Only a clone this Source has used before remembers its default
+		// branch; a moved or adopted one may record another service's ref.
 		if meta, ok := readMeta(dir); ok && meta.Ref != "" {
 			ref = meta.Ref
 		}
@@ -81,25 +95,35 @@ func (m *Manager) ensureLocked(ctx context.Context, src domain.Source, dir, subd
 	if ref == "" {
 		resolved, err := m.resolveDefaultRef(ctx, dir, src.URL)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		ref = resolved
 	}
 
-	if fresh {
-		if _, err := m.run(ctx, dir, "checkout", ref); err != nil {
-			return nil, withDetail(err, "url", src.URL)
+	if placed {
+		err := m.checkoutRef(ctx, dir, ref)
+		if err != nil && reused {
+			// A moved or adopted clone last fetched for another ref and
+			// may not know this one (a branch pushed since): fetch once,
+			// as cloning afresh would have.
+			if _, ferr := m.run(ctx, dir, "fetch", "--prune", "origin"); ferr == nil {
+				err = m.checkoutRef(ctx, dir, ref)
+			}
+		}
+		if err != nil {
+			return nil, false, withDetail(err, "url", src.URL)
 		}
 	}
 
 	commit, err := m.currentCommit(ctx, dir)
 	if err != nil {
-		return nil, withDetail(err, "url", src.URL)
+		return nil, false, withDetail(err, "url", src.URL)
 	}
 
 	if err := writeMeta(dir, repoMeta{URL: src.URL, Ref: ref, Subdir: subdir}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	m.claimBestEffort(ctx, dir, src)
 
 	return &Checkout{
 		Dir:        dir,
@@ -108,7 +132,27 @@ func (m *Manager) ensureLocked(ctx context.Context, src domain.Source, dir, subd
 		Ref:        ref,
 		URL:        src.URL,
 		Subdir:     subdir,
-	}, nil
+	}, reused, nil
+}
+
+// claimBestEffort is claim, logging instead of failing: a clone that
+// resolved is usable whether or not its ownership was recorded.
+func (m *Manager) claimBestEffort(ctx context.Context, dir string, src domain.Source) {
+	if err := m.claim(ctx, dir, src); err != nil && m.logger != nil {
+		m.logger.Warn("gitsrc: recording a managed clone's owner failed", "dir", dir, "err", err)
+	}
+}
+
+// checkoutRef puts dir's HEAD on ref: for a branch, a local branch reset
+// to origin's tip (so a clone that was on another branch, or whose local
+// branch fell behind, is put right); for a tag or commit, a detached HEAD.
+func (m *Manager) checkoutRef(ctx context.Context, dir, ref string) error {
+	if m.isBranch(ctx, dir, ref) {
+		_, err := m.run(ctx, dir, "checkout", "-B", ref, "origin/"+ref)
+		return err
+	}
+	_, err := m.run(ctx, dir, "checkout", ref)
+	return err
 }
 
 // Sync fetches src's remote and updates the managed clone to its configured
@@ -133,12 +177,17 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 	}
 	defer unlock()
 
+	reused := false
 	if !isGitRepo(dir) {
-		co, err := m.ensureLocked(ctx, src, dir, subdir)
+		co, r, err := m.ensureLocked(ctx, src, dir, subdir)
 		if err != nil {
 			return nil, false, err
 		}
-		return co, true, nil
+		if !r {
+			return co, true, nil
+		}
+		// A moved or adopted clone: fetch and reset it like any other.
+		reused = true
 	}
 
 	m.clearStaleIndexLock(dir)
@@ -191,14 +240,12 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 		}
 	}
 
-	if m.isBranch(ctx, dir, ref) {
+	if m.isBranch(ctx, dir, ref) && !reused {
 		if _, err := m.run(ctx, dir, "reset", "--hard", "origin/"+ref); err != nil {
 			return nil, false, withDetail(err, "url", src.URL)
 		}
-	} else {
-		if _, err := m.run(ctx, dir, "checkout", ref); err != nil {
-			return nil, false, withDetail(err, "url", src.URL)
-		}
+	} else if err := m.checkoutRef(ctx, dir, ref); err != nil {
+		return nil, false, withDetail(err, "url", src.URL)
 	}
 
 	after, err := m.currentCommit(ctx, dir)
@@ -209,6 +256,7 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 	if err := writeMeta(dir, repoMeta{URL: src.URL, Ref: ref, Subdir: subdir}); err != nil {
 		return nil, false, err
 	}
+	m.claimBestEffort(ctx, dir, src)
 
 	return &Checkout{
 		Dir:        dir,
@@ -217,24 +265,44 @@ func (m *Manager) Sync(ctx context.Context, src domain.Source) (*Checkout, bool,
 		Ref:        ref,
 		URL:        src.URL,
 		Subdir:     subdir,
-	}, before != after, nil
+	}, reused || before != after, nil
 }
 
-// Remove deletes the managed clone for src (DirFor(src): only the clone of
-// this url, ref, and subdir, never another service's clone of the same
-// repository), if any, waiting for any sync of it to finish first.
-// Removing a clone that does not exist is not an error.
+// Remove lets go of the managed clone for src (DirFor(src)): it drops
+// src.Owner from the clone's owners and deletes the clone, with its lock
+// file, once no service owns it -- in this workspace or any other sharing
+// the cache. It waits for any sync of the clone to finish first. Removing
+// a clone that does not exist is not an error.
 func (m *Manager) Remove(src domain.Source) error {
+	ctx := context.Background()
 	dir := m.DirFor(src)
-	unlock, err := m.lockClone(context.Background(), dir)
+	unlock, err := m.lockClone(ctx, dir)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := os.RemoveAll(dir); err != nil {
-		return errs.Wrap(errs.Internal, err, "removing managed clone %s", dir)
+
+	base := filepath.Base(dir)
+	remaining := 0
+	if err := m.withOwners(ctx, func(clones map[string][]domain.SourceOwner) bool {
+		owners, had := clones[base]
+		if i := slices.Index(owners, src.Owner); i >= 0 && !src.Owner.IsZero() {
+			owners = slices.Delete(owners, i, i+1)
+		}
+		remaining = len(owners)
+		if remaining > 0 {
+			clones[base] = owners
+			return true
+		}
+		delete(clones, base)
+		return had
+	}); err != nil {
+		return err
 	}
-	return nil
+	if remaining > 0 {
+		return nil
+	}
+	return m.deleteClone(dir)
 }
 
 // List scans CacheDir for managed clones, reading each one's sapien.json
@@ -301,32 +369,36 @@ func validateGitSource(src domain.Source) (string, error) {
 
 // adoptLegacy moves the clone that releases up to 1.5.0 kept for src
 // (legacyDirFor) to dir, when it holds exactly src's package: same url,
-// same subdir, and the same ref (any ref, for a Source that leaves it to
-// the remote's default). It reports whether dir now holds a clone. A clone
-// that does not match is left where it is for whichever Source does match
-// it; anything that goes wrong just means a fresh clone. The caller holds
-// dir's clone lock.
+// same subdir, and the same ref. A Source with no ref follows the remote's
+// default branch, so it adopts the clone only if the ref recorded there is
+// that default branch: in 1.5.0 a no-ref service shared its clone with
+// services of other refs from the same repo, and sapien.json recorded
+// whichever ref synced last, which the no-ref service would then keep
+// reading back. It reports whether dir now holds a clone; the caller sets
+// its sparse-checkout and checks out the ref. A clone that does not match
+// is left for whichever Source does; anything that goes wrong just means a
+// fresh clone. The caller holds dir's clone lock.
 func (m *Manager) adoptLegacy(ctx context.Context, src domain.Source, dir, subdir string) bool {
 	legacy := m.legacyDirFor(src)
 	if legacy == dir || !isGitRepo(legacy) {
 		return false
 	}
 	meta, ok := readMeta(legacy)
-	if !ok || meta.URL != src.URL || normalizeSubdir(meta.Subdir) != subdir {
+	if !ok || meta.URL != src.URL || normalizeSubdir(meta.Subdir) != subdir || meta.Ref == "" {
 		return false
 	}
 	if src.Ref != "" && meta.Ref != src.Ref {
 		return false
 	}
-	if err := os.Rename(legacy, dir); err != nil {
-		return false
+	if src.Ref == "" {
+		// The default branch as of the legacy clone's last fetch, from its
+		// own origin/HEAD: no network call. Without one, do not guess.
+		out, err := m.run(ctx, legacy, "symbolic-ref", "refs/remotes/origin/HEAD")
+		if err != nil || strings.TrimPrefix(strings.TrimSpace(out), "refs/remotes/origin/") != meta.Ref {
+			return false
+		}
 	}
-	// The old layout wrote a Source's subdir into sapien.json even when
-	// another service's sync had last narrowed the sparse-checkout, so the
-	// two can disagree: set it.
-	m.clearStaleIndexLock(dir)
-	if _, err := m.run(ctx, dir, "sparse-checkout", "set", subdir); err != nil {
-		_ = os.RemoveAll(dir)
+	if err := os.Rename(legacy, dir); err != nil {
 		return false
 	}
 	if m.logger != nil {
