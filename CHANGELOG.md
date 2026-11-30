@@ -6,6 +6,8 @@ and phase numbers refer to PLAN.md §34's roadmap.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-11-30
+
 ### Fixed
 - **Services from one repository no longer hide each other's packages.**
   Managed clones were keyed on the repository URL alone, so services
