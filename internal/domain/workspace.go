@@ -32,6 +32,17 @@ func (ref ServiceRef) EffectiveSource() Source {
 	return src
 }
 
+// ServiceSource is ref.EffectiveSource() with Owner set to ref's service
+// in ws, for a git source. Callers pass this to gitsrc.Manager.Ensure/Sync
+// so the clone they resolve is recorded as that service's.
+func (ws *Workspace) ServiceSource(ref ServiceRef) Source {
+	src := ref.EffectiveSource()
+	if src.Kind == SourceGit && ws != nil && ws.Dir != "" {
+		src.Owner = SourceOwner{Workspace: ws.Dir, Service: ref.Name}
+	}
+	return src
+}
+
 // Workspace is the parsed contents of sapien.workspace.yaml plus its resolved location.
 type Workspace struct {
 	Version            int          `yaml:"version" json:"version"`

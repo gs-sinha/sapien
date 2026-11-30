@@ -61,7 +61,45 @@ func (s *Syncer) SyncAll(ctx context.Context) ([]domain.Service, error) {
 		svc, _ := s.syncRef(ctx, ref, gitFetch)
 		out = append(out, svc)
 	}
+	s.retainClones(ctx)
 	return out, nil
+}
+
+// cloneStillInUse reports whether any git-sourced workspace service other
+// than excludeName resolves to src's managed clone -- one registered with
+// the same url, ref, and subdir that may not have synced yet, so has not
+// recorded itself as an owner. Its removed sibling's owner entry is
+// dropped by the next full sync (retainClones).
+func (s *Syncer) cloneStillInUse(src domain.Source, excludeName string) bool {
+	dir := s.git.DirFor(src)
+	for _, ref := range s.ws.Services {
+		if ref.Name == excludeName {
+			continue
+		}
+		other := ref.EffectiveSource()
+		if other.Kind == domain.SourceGit && s.git.DirFor(other) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// retainClones tells the git manager which of this workspace's services
+// still exist, so clones of services removed from the workspace file --
+// even while no daemon was running -- are deleted, along with clones no
+// workspace has used for a long time (gitsrc.Manager.Retain). Best
+// effort: a clone left behind costs disk, not correctness.
+func (s *Syncer) retainClones(ctx context.Context) {
+	if s.git == nil || s.ws == nil || s.ws.Dir == "" {
+		return
+	}
+	names := make([]string, 0, len(s.ws.Services))
+	for _, ref := range s.ws.Services {
+		if ref.Source.Kind == domain.SourceGit {
+			names = append(names, ref.Name)
+		}
+	}
+	_ = s.git.Retain(ctx, s.ws.Dir, names)
 }
 
 // SyncOne builds and applies the named service. It returns errs.ServiceNotFound
@@ -106,10 +144,12 @@ func (s *Syncer) SyncOneFromDisk(ctx context.Context, name string) (*domain.Serv
 // should call workspace.RemoveService + workspace.Save separately.
 //
 // For a git-sourced service (recorded the last time it was synced), it also
-// removes the managed clone via Manager.Remove, best effort, but only when
-// no other service remaining in the workspace shares the same URL -- so two
-// services pointing at the same repo (different Subdir/Ref) don't fight
-// over one clone.
+// lets go of its managed clone via Manager.Remove, best effort, which
+// deletes the clone once no service in any workspace owns it, unless
+// another service in this workspace resolves to the same clone. Clones are
+// keyed on url, ref, and subdir (gitsrc.Manager.DirFor), so removing one
+// of several services registered from one repository leaves the others'
+// clones alone.
 func (s *Syncer) Remove(ctx context.Context, name string) error {
 	src, hadSource := s.sourceFor(name)
 
@@ -117,25 +157,11 @@ func (s *Syncer) Remove(ctx context.Context, name string) error {
 		return err
 	}
 
-	if hadSource && s.git != nil && src.Kind == domain.SourceGit && src.URL != "" && !s.urlStillInUse(src.URL, name) {
+	if hadSource && s.git != nil && src.Kind == domain.SourceGit && src.URL != "" && !s.cloneStillInUse(src, name) {
 		_ = s.git.Remove(src) // best effort: an orphaned clone costs disk, not correctness
 	}
 
 	return nil
-}
-
-// urlStillInUse reports whether any git-sourced workspace service other
-// than excludeName still points at url.
-func (s *Syncer) urlStillInUse(url, excludeName string) bool {
-	for _, ref := range s.ws.Services {
-		if ref.Name == excludeName {
-			continue
-		}
-		if ref.Source.Kind == domain.SourceGit && ref.Source.URL == url {
-			return true
-		}
-	}
-	return false
 }
 
 // SyncGitPeriodically syncs every git-sourced workspace service every
@@ -181,6 +207,7 @@ func (s *Syncer) syncGitOnce(ctx context.Context) {
 		}
 		_, _ = s.syncRef(ctx, ref, gitFetch)
 	}
+	s.retainClones(ctx)
 }
 
 // rememberSource records ref's Source under name, so a later Remove(name)
@@ -227,11 +254,10 @@ const (
 // there is no clone yet. It always returns a usable Service record; the
 // error return is nil only on full success.
 func (s *Syncer) syncRef(ctx context.Context, ref domain.ServiceRef, fetch bool) (domain.Service, error) {
-	// EffectiveSource flags a machine-local ref override (PLAN §34f item 2)
-	// so every gitsrc call below -- and whatever Remove later remembers via
-	// rememberSource -- resolves the override's own managed-clone directory
-	// instead of the one every other ref of this URL shares.
-	ref.Source = ref.EffectiveSource()
+	// EffectiveSource applies a machine-local ref override (PLAN §34f item
+	// 2) so every gitsrc call below -- and whatever Remove later remembers
+	// via rememberSource -- resolves the override ref's own managed clone.
+	ref.Source = s.ws.ServiceSource(ref)
 	s.rememberSource(ref.Name, ref.Source)
 
 	b := NewBuilder(s.ws).withIngestCache(s.cache)
