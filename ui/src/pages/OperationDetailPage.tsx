@@ -4,8 +4,10 @@ import { Collapsible } from '../components/Collapsible';
 import { Markdown } from '../components/docs/Markdown';
 import { EmptyState } from '../components/EmptyState';
 import { KeyValue } from '../components/KeyValue';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { StatusPill } from '../components/StatusPill';
 import { Table } from '../components/Table';
+import { operationLink } from '../lib/shareLink';
 import { useAsync } from '../lib/useAsync';
 import type { Field, Memory, Operation, Param, SavedExample, Schema } from '../api/types';
 
@@ -115,9 +117,12 @@ export default function OperationDetailPage() {
             ],
           ]}
         />
+        <div className="ml-auto shrink-0">
+          <ShareLinkButton link={(ws) => operationLink(op.id, ws)} />
+        </div>
         <Link
           to={`/ui/try/${encodeURIComponent(op.id)}`}
-          className="ml-auto shrink-0 rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+          className="shrink-0 rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
           Try it
         </Link>

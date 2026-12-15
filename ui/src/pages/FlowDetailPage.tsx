@@ -4,6 +4,7 @@ import { flows, folders as foldersApi, operations } from '../api/client';
 import type { FlowWithSource } from '../api/types-runs';
 import { FolderMovePopover } from '../components/FolderMovePopover';
 import { KeyValue } from '../components/KeyValue';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { ActiveRunPanel, iterKey, stepStatuses } from './flows/ActiveRunPanel';
 import type { ActiveRun } from './flows/ActiveRunPanel';
 import { runToChartStatuses } from '../components/flowchart/statuses';
@@ -19,6 +20,7 @@ import { YamlSourcePanel } from './flows/YamlSourcePanel';
 import { applyStepEditsToYaml, hasAnyEdits, loadStepEdits, saveStepEdits } from './flows/stepEdits';
 import type { FlowStepEdits, StepEdit } from './flows/stepEdits';
 import { distinctFolders } from '../lib/folders';
+import { flowLink, sharingNote } from '../lib/shareLink';
 import { useAsync } from '../lib/useAsync';
 import { useViewMode } from '../lib/viewMode';
 import { subscribe } from '../state/events';
@@ -262,6 +264,7 @@ export default function FlowDetailPage() {
               {flow.shipped === 'unpushed' && <PushButton onPushed={reload} />}
             </>
           )}
+          <ShareLinkButton small link={(ws) => flowLink(flow.id, ws)} note={sharingNote(tierOf(flow.owner_kind), flow.shipped)} />
           <span className="text-xs text-slate-500">{flow.folder || '(root)'}</span>
           <FolderMovePopover
             currentFolder={flow.folder}

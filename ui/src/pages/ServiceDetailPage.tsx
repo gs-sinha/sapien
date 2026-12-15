@@ -5,8 +5,10 @@ import { Collapsible } from '../components/Collapsible';
 import { DocViewer } from '../components/docs/DocViewer';
 import { EmptyState } from '../components/EmptyState';
 import { KeyValue } from '../components/KeyValue';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { StatusPill } from '../components/StatusPill';
 import { Table } from '../components/Table';
+import { serviceLink } from '../lib/shareLink';
 import { useAsync } from '../lib/useAsync';
 import { subscribe } from '../state/events';
 import { pushToast } from '../state/toast';
@@ -128,6 +130,7 @@ export default function ServiceDetailPage() {
           <StatusPill status={service.status} />
         </div>
         <div className="flex items-center gap-2">
+          <ShareLinkButton small link={(ws) => serviceLink(service.name, ws, openDocPath, openDocSection)} />
           <button
             type="button"
             onClick={sync}

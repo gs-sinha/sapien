@@ -168,3 +168,14 @@ describe('MemoryDetailPage', () => {
     ).toBe(true);
   });
 });
+
+it('Copy link copies the memory’s link and warns that a personal one is not shared', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  memoriesGet.mockResolvedValue({ ...memory, scope: 'personal' });
+  renderPage();
+  const button = await screen.findByRole('button', { name: 'Copy link' });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  button.click();
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`/ui/memories/${memory.id}`)));
+  await waitFor(() => expect(useToasts.getState().toasts.some((t) => /only on this machine/.test(t.message))).toBe(true));
+});

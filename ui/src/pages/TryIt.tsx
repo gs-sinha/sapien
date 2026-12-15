@@ -7,6 +7,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { callOperation, environments, examples, operations } from '../api/client';
 import { getRunHints } from '../api/tryExtra';
 import type { ApiClientError } from '../api/client';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { BodyEditor, jsonError } from '../components/try/BodyEditor';
 import { EnvironmentSelect } from '../components/try/EnvironmentSelect';
 import { ExamplePicker } from '../components/try/ExamplePicker';
@@ -17,6 +18,7 @@ import { ResultPanel } from '../components/try/ResultPanel';
 import { SaveExampleDialog } from '../components/try/SaveExampleDialog';
 import type { SaveExampleFields } from '../components/try/SaveExampleDialog';
 import { defaultParamValue, loadFormState, saveFormState } from './try/formState';
+import { isTeamVisible, tryLink } from '../lib/shareLink';
 import { pushToast } from '../state/toast';
 import type { CallRequest, Environment, Operation, RequestExample, Run, SavedExample } from '../api/types';
 import type { Hint } from '../api/types-try';
@@ -200,6 +202,17 @@ export default function TryIt() {
     if (match) applyExample(match, setParams, setBodyText, setHeaderRows);
   };
 
+  // A link names the picked example rather than carrying the form: typed
+  // values and headers can hold secrets, and a saved example is already
+  // reviewed and in the team's repo.
+  const pickedExample = exampleList.find((e) => e.id === selectedExampleId);
+  const sharedExample = pickedExample && isTeamVisible(pickedExample) ? pickedExample : undefined;
+  const shareNote = sharedExample
+    ? `It opens with the example "${sharedExample.id}"; edits made here aren't included.`
+    : pickedExample
+      ? `The example "${pickedExample.id}" isn't included: your team doesn't have it until it is pushed.`
+      : "Values typed here aren't included; save and push an example to share them.";
+
   const selectedEnv = envList.find((e) => e.name === env);
   const productionBlocked = !!selectedEnv?.production && !allowProduction;
   const bodyInvalid = !!jsonError(bodyText);
@@ -298,12 +311,15 @@ export default function TryIt() {
 
   return (
     <div className="p-4">
-      <div className="mb-4">
-        <h1 className="text-lg font-semibold">Try it: {op.id}</h1>
-        <p className="text-sm text-slate-500">
-          {op.http?.method} {op.http?.path}
-          {op.summary ? ` -- ${op.summary}` : ''}
-        </p>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg font-semibold">Try it: {op.id}</h1>
+          <p className="text-sm text-slate-500">
+            {op.http?.method} {op.http?.path}
+            {op.summary ? ` -- ${op.summary}` : ''}
+          </p>
+        </div>
+        <ShareLinkButton link={(ws) => tryLink(op.id, ws, sharedExample?.id)} note={shareNote} />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

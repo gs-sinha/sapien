@@ -75,6 +75,10 @@ daemon has auth disabled.
   event type without re-rendering on every event (a run detail page
   filters `run.step`/`run.finished` by `ids.run_id`, the flows list
   refetches on `flow.changed`, services on `catalog.changed`).
+- `src/lib/shareLink.ts`, `src/state/sharedLink.ts` -- "Copy link". A link
+  uses the default origin and names the workspace (`?workspace=<name>`, never
+  a path or token); `main.tsx` resolves that name to this machine's copy
+  before the first render, for this tab only, then drops the param.
 - `src/state/theme.ts` -- dark/light, follows `prefers-color-scheme` until
   the user toggles, then persists the explicit choice in `localStorage`.
 - `src/state/toast.ts` -- toast queue (`pushToast(kind, message)`).

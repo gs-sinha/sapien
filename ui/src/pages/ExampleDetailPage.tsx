@@ -4,10 +4,12 @@ import { examples, folders as foldersApi } from '../api/client';
 import { FolderMovePopover } from '../components/FolderMovePopover';
 import { JsonView } from '../components/JsonView';
 import { KeyValue } from '../components/KeyValue';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { Timestamp } from '../components/Timestamp';
 import { CommitButton, ItemTierBadge, MoveTierControl, PushButton, ShippedBadge } from '../components/tiers';
 import { YamlView } from '../components/YamlView';
 import { distinctFolders } from '../lib/folders';
+import { exampleLink, sharingNote } from '../lib/shareLink';
 import { useAsync } from '../lib/useAsync';
 import { dumpYaml } from '../lib/yaml';
 import { pushToast } from '../state/toast';
@@ -94,6 +96,7 @@ export default function ExampleDetailPage() {
         >
           Try it
         </Link>
+        <ShareLinkButton small link={(ws) => exampleLink(ex.id, ws)} note={sharingNote(ex.tier, ex.shipped)} />
         <select
           value={scopeDraft}
           onChange={(e) => setScopeDraft(e.target.value as ExampleScope)}

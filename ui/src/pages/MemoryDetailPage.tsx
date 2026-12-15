@@ -7,9 +7,11 @@ import { Link, useParams } from 'react-router-dom';
 import { memories, folders as foldersApi } from '../api/client';
 import { FolderMovePopover } from '../components/FolderMovePopover';
 import { KeyValue } from '../components/KeyValue';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { Timestamp } from '../components/Timestamp';
 import { CommitButton, ItemTierBadge, MoveTierControl, PushButton, ShippedBadge } from '../components/tiers';
 import { distinctFolders } from '../lib/folders';
+import { memoryLink, sharingNote } from '../lib/shareLink';
 import { useAsync } from '../lib/useAsync';
 import { MarkdownLite } from './memories/MarkdownLite';
 import { pushToast } from '../state/toast';
@@ -102,6 +104,12 @@ export default function MemoryDetailPage() {
             {mem.shipped === 'unpushed' && <PushButton onPushed={reload} />}
           </>
         )}
+        {/* A personal memory has no tier, and no file to push: as local as they come. */}
+        <ShareLinkButton
+          small
+          link={(ws) => memoryLink(mem.id, ws)}
+          note={sharingNote(mem.scope === 'personal' ? 'local' : mem.tier, mem.shipped)}
+        />
         <span className="text-xs text-slate-500">{mem.folder || '(root)'}</span>
         <FolderMovePopover
           currentFolder={mem.folder}

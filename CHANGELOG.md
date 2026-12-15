@@ -6,6 +6,15 @@ and phase numbers refer to PLAN.md §34's roadmap.
 
 ## [Unreleased]
 
+### Added
+- **Copy link: share an API, flow, example, memory or service with a
+  teammate.** Each one's page, and an operation's Try it page, has a Copy
+  link button. The link opens the same page in the teammate's own Sapien and names the workspace it belongs to
+  (`?workspace=<name>`), so their tab switches to their copy of it; a banner
+  says so when they don't have it. Links hold no token, local path or typed
+  request value, and copying one to something not pushed yet says so. A Try it link includes the picked example when the team has
+  it.
+
 ## [1.5.1] - 2026-11-30
 
 ### Fixed

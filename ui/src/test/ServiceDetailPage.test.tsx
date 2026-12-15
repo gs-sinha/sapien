@@ -224,3 +224,13 @@ describe('ServiceDetailPage', () => {
     await waitFor(() => expect(servicesUnbind).toHaveBeenCalledWith('orders'));
   });
 });
+
+it('Copy link copies the service’s link', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  servicesGet.mockResolvedValueOnce(localService);
+  renderPage();
+  const button = await screen.findByRole('button', { name: 'Copy link' });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  button.click();
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/ui/services/orders')));
+});
