@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeWorkspace, isTeamVisible, operationLink, tryLink } from '../lib/shareLink';
+import { activeWorkspace, exampleLink, flowLink, isTeamVisible, memoryLink, operationLink, serviceLink, sharingNote, tryLink } from '../lib/shareLink';
 import type { SavedExample } from '../api/types';
 
 const ex = (over: Partial<SavedExample>) => ({ id: 'ex1', ...over }) as SavedExample;
@@ -39,5 +39,26 @@ describe('share links', () => {
     expect(activeWorkspace(list, '')?.name).toBe('b');
     expect(activeWorkspace(list, '/a')?.name).toBe('a');
     expect(activeWorkspace([], '')).toBeUndefined();
+  });
+
+  it('cover flows, examples, memories and services, with the open doc', () => {
+    const base = 'http://sapien.localhost:7717/ui';
+    expect(flowLink('f1', 'acme')).toBe(`${base}/flows/f1?workspace=acme`);
+    expect(exampleLink('e1', 'acme')).toBe(`${base}/examples/e1?workspace=acme`);
+    expect(memoryLink('m1', 'acme')).toBe(`${base}/memories/m1?workspace=acme`);
+    expect(serviceLink('orders', 'acme', null, null)).toBe(`${base}/services/orders?workspace=acme`);
+    expect(serviceLink('orders', 'acme', 'docs/a.md', 'Errors')).toBe(
+      `${base}/services/orders?doc=docs%2Fa.md&section=Errors&workspace=acme`,
+    );
+  });
+
+  it('warn when teammates cannot open the item yet', () => {
+    expect(sharingNote('local')).toMatch(/only on this machine/);
+    expect(sharingNote('workspace', 'untracked')).toMatch(/once it's pushed/);
+    expect(sharingNote('workspace', 'unpushed')).toMatch(/once it's pushed/);
+    expect(sharingNote('workspace', 'modified')).toMatch(/latest changes/);
+    expect(sharingNote('workspace', 'shipped')).toBeUndefined();
+    expect(sharingNote('service')).toBeUndefined();
+    expect(sharingNote()).toBeUndefined();
   });
 });

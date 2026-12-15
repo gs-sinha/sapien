@@ -377,10 +377,10 @@ shell's `PATH`). A launch that fails leaves a line in
 browser tab shows, so the Dock tile and the tab match. macOS only; on Linux, write a
 `.desktop` entry that runs `sapien ui`.
 
-### Share an API with a teammate
+### Share an API, flow or example with a teammate
 
-**Copy link** on an operation's page (or on its Try it page) copies a link
-like
+**Copy link** on the page of an operation (or its Try it page), flow, example,
+memory or service copies a link like
 
 ```
 http://sapien.localhost:7717/ui/operations/orders.createOrder?workspace=acme
@@ -391,6 +391,12 @@ and service; nothing is uploaded, and the link holds no token, request values
 or local paths. If their tab is on another workspace, it switches to the one
 the link names, matched by name; other tabs stay where they are. If they don't
 have that workspace, a banner says so.
+
+Flows, examples and memories are files, so a teammate can open one only after
+it is pushed (to the team workspace, or the service's repository) and they
+have synced. Copying a link to one that is local or not pushed says so. Runs
+are recorded on your machine only and have no link. A service's link includes
+the doc you have open.
 
 On the Try it page the link includes the saved example you picked, if it is
 one the team has (a service's own, or a team example that is pushed). Values

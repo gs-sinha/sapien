@@ -139,3 +139,14 @@ describe('ExampleDetailPage', () => {
     await waitFor(() => expect(examplesUpdate).toHaveBeenCalledWith(example.id, { ...example, scope: 'service' }));
   });
 });
+
+it('Copy link copies the example’s link and warns when it is local', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  examplesGet.mockResolvedValue({ ...example, tier: 'local' });
+  renderPage();
+  const button = await screen.findByRole('button', { name: 'Copy link' });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  button.click();
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`/ui/examples/${example.id}`)));
+  await waitFor(() => expect(useToasts.getState().toasts.some((t) => /only on this machine/.test(t.message))).toBe(true));
+});

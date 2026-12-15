@@ -720,3 +720,14 @@ describe('FlowDetailPage', () => {
     await waitFor(() => expect(screen.getByText('Input')).toBeInTheDocument());
   });
 });
+
+it('Copy link copies the flow’s link and warns when it is local', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  flowsGet.mockResolvedValueOnce(flowAtTier('local'));
+  renderPage();
+  const button = await screen.findByRole('button', { name: 'Copy link' });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  button.click();
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/ui/flows/qcom-order')));
+  await waitFor(() => expect(useToasts.getState().toasts.some((t) => /only on this machine/.test(t.message))).toBe(true));
+});

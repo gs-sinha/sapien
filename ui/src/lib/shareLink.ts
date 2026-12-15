@@ -10,7 +10,7 @@
 //     path (state/workspace.ts). The link carries the workspace's name,
 //     which is in the committed workspace file, and never the path.
 //   - the session: each machine has its own token. Links never carry one.
-import type { SavedExample } from '../api/types';
+import type { ItemTier, SavedExample, ShipStatus } from '../api/types';
 import type { WorkspaceInfo } from '../state/workspace';
 
 /** Where `sapien ui` opens by default: internal/cli's DefaultPort and ui.go's host. */
@@ -37,6 +37,34 @@ export function operationLink(operationId: string, workspace?: string): string {
 
 export function tryLink(operationId: string, workspace?: string, exampleId?: string): string {
   return shareUrl(`/ui/try/${encodeURIComponent(operationId)}`, workspace, exampleId ? { example: exampleId } : {});
+}
+
+export function flowLink(id: string, workspace?: string): string {
+  return shareUrl(`/ui/flows/${encodeURIComponent(id)}`, workspace);
+}
+
+export function exampleLink(id: string, workspace?: string): string {
+  return shareUrl(`/ui/examples/${encodeURIComponent(id)}`, workspace);
+}
+
+export function memoryLink(id: string, workspace?: string): string {
+  return shareUrl(`/ui/memories/${encodeURIComponent(id)}`, workspace);
+}
+
+/** A service, opened at one of its docs when `doc` is given. */
+export function serviceLink(name: string, workspace?: string, doc?: string | null, section?: string | null): string {
+  return shareUrl(`/ui/services/${encodeURIComponent(name)}`, workspace, doc ? { doc, ...(section ? { section } : {}) } : {});
+}
+
+/**
+ * What to tell someone sharing a flow, example or memory their teammates may
+ * not have: those are files, and reach the team only by being pushed.
+ */
+export function sharingNote(tier?: ItemTier, shipped?: ShipStatus): string | undefined {
+  if (tier === 'local') return "It's only on this machine: move it to the team and push it so teammates can open it.";
+  if (tier !== 'workspace' || shipped === 'shipped') return undefined;
+  if (shipped === 'modified') return "Your latest changes aren't pushed, so teammates won't see them yet.";
+  return "Teammates can open it once it's pushed.";
 }
 
 /**
