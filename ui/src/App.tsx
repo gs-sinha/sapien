@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Nav } from './components/Nav';
 import { NotFound } from './components/NotFound';
 import { SearchBox } from './components/SearchBox';
+import { SharedLinkBanner } from './components/SharedLinkBanner';
 import { StatusBar } from './components/StatusBar';
 import { Toasts } from './components/Toasts';
 import { useDaemon } from './state/daemon';
@@ -61,6 +62,7 @@ export function App() {
       <div className="flex h-screen flex-col bg-paper text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         <StatusBar />
         <DaemonBanner />
+        <SharedLinkBanner />
         <div className="flex flex-1 overflow-hidden">
           <Nav />
           <div className="flex flex-1 flex-col overflow-hidden">

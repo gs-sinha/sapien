@@ -54,7 +54,7 @@ function load(): string {
   }
 }
 
-function persist(dir: string): void {
+function persist(dir: string, tabOnly = false): void {
   // Written to both: sessionStorage is this tab's answer on reload,
   // localStorage is the seed the next new tab starts from. The empty
   // string is a real choice ("the daemon's primary") and is stored as
@@ -67,6 +67,7 @@ function persist(dir: string): void {
     // Private window or blocked storage: the choice just doesn't survive
     // a reload, which is better than failing the switch.
   }
+  if (tabOnly) return;
   try {
     if (dir) localStorage.setItem(STORAGE_KEY, dir);
     else localStorage.removeItem(STORAGE_KEY);
@@ -84,7 +85,8 @@ interface WorkspaceState {
   current: string;
   list: WorkspaceInfo[];
   setList: (list: WorkspaceInfo[]) => void;
-  select: (dir: string) => void;
+  /** tabOnly leaves the seed for new tabs alone: the tab followed a shared link, nobody switched. */
+  select: (dir: string, opts?: { tabOnly?: boolean }) => void;
 }
 
 export const useWorkspace = create<WorkspaceState>((set) => ({
@@ -102,9 +104,9 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       }
       return { list };
     }),
-  select: (dir) => {
+  select: (dir, opts) => {
     currentDir = dir;
-    persist(dir);
+    persist(dir, opts?.tabOnly);
     set({ current: dir });
   },
 }));

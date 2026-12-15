@@ -240,3 +240,29 @@ describe('TryIt', () => {
     });
   });
 });
+
+describe('TryIt Copy link', () => {
+  const writeText = vi.fn();
+  beforeEach(() => {
+    writeText.mockReset().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  });
+
+  async function copiedFor(example: SavedExample) {
+    examplesList.mockResolvedValue([example]);
+    renderTryIt('/ui/try/svc.getThing?example=ex1');
+    (await screen.findByRole('button', { name: 'Copy link' })).click();
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    return writeText.mock.calls[0][0] as string;
+  }
+
+  it('names the picked example and carries none of its values', async () => {
+    expect(await copiedFor({ ...savedExample, tier: 'workspace', shipped: 'shipped' })).toBe(
+      'http://sapien.localhost:7717/ui/try/svc.getThing?example=ex1',
+    );
+  });
+
+  it('leaves out an example only this machine has', async () => {
+    expect(await copiedFor({ ...savedExample, tier: 'local' })).toBe('http://sapien.localhost:7717/ui/try/svc.getThing');
+  });
+});
