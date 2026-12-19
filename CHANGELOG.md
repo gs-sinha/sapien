@@ -6,6 +6,28 @@ and phase numbers refer to PLAN.md §34's roadmap.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-20
+
+### Added
+- **An embedding API, `pkg/sapien`.** Another Go module can now run Sapien
+  in-process without importing anything under `internal/`:
+  `LoadWorkspace`, `OpenLocal(ws, LocalOptions{...})`, and the engine and
+  domain types the CLI, HTTP API and MCP server use (as aliases, so their
+  fields and methods are the same). `NewMemorySecretStore` gives a secret
+  store that never touches the OS keychain or the disk.
+- **A call guard.** `LocalOptions.CallGuard` sees every outbound HTTP
+  request a run makes (each flow step and each single call) after it is
+  fully built and before it is sent. `Before` may refuse the call (the step
+  fails as `permission_denied` and nothing is sent) or set and remove
+  headers; `After` receives the final response or transport error. The
+  context passed to `Runner().Call`/`RunFlow` reaches the guard, so
+  request-scoped values such as the caller's identity are available to it.
+- **Engine options for servers.** `ReadOnly` refuses every method that
+  writes workspace files, git state, secrets or settings; `DiscardRuns`
+  returns runs to the caller without storing them; `DisableUISteps`
+  refuses flows that drive a device. The CLI and daemon are unchanged: the
+  zero value of `LocalOptions` opens the same writable engine as before.
+
 ## [1.5.1] - 2026-11-30
 
 ### Fixed
