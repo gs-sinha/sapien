@@ -24,6 +24,7 @@ import (
 	"github.com/gs-sinha/sapien/internal/domain"
 	"github.com/gs-sinha/sapien/internal/engine"
 	"github.com/gs-sinha/sapien/internal/env"
+	"github.com/gs-sinha/sapien/internal/errs"
 	"github.com/gs-sinha/sapien/internal/events"
 	"github.com/gs-sinha/sapien/internal/example"
 	"github.com/gs-sinha/sapien/internal/gitsrc"
@@ -71,6 +72,20 @@ type Options struct {
 	// config entirely, enabled or not. Tests inject a fake Embedder so
 	// semantic indexing/query never makes a real network call.
 	Embedder semantic.Embedder
+
+	// CallGuard, when set, is consulted before every outbound HTTP call a
+	// run makes (RunFlow, RunFlowSource, Call). nil means no guard.
+	CallGuard runner.CallGuard
+	// ReadOnly refuses every engine method that writes workspace files, git
+	// state, secrets or settings with errs.PermissionDenied. Reads, Sync,
+	// Reindex, runs and repo status/fetch/pull stay allowed.
+	ReadOnly bool
+	// DiscardRuns executes runs and returns them to the caller without
+	// writing them to the runs store.
+	DiscardRuns bool
+	// DisableUISteps refuses any flow containing a ui (device) step before
+	// a step runs.
+	DisableUISteps bool
 }
 
 // Local is the in-process engine.Engine implementation.
@@ -89,6 +104,11 @@ type Local struct {
 	ctxBuilder *retrieval.Builder
 	secrets    env.SecretStore
 	runner     *runner.Runner
+
+	callGuard      runner.CallGuard
+	readOnly       bool
+	discardRuns    bool
+	disableUISteps bool
 	// serviceDirs maps a registered service to its resolved API package
 	// directory. It backs memory.Locator.ServiceDirs; Services().Add/Remove
 	// keep it in sync with the catalog after Open (the map is shared by
@@ -191,6 +211,24 @@ type Local struct {
 
 var _ engine.Engine = (*Local)(nil)
 
+// checkWritable is called at the top of every engine method that writes
+// workspace files, git state, secrets or settings.
+func (l *Local) checkWritable() error {
+	if l.readOnly {
+		return errs.New(errs.PermissionDenied, "workspace is read-only")
+	}
+	return nil
+}
+
+// runsForRun is the store runs are persisted to; nil (not persisted) under
+// Options.DiscardRuns.
+func (l *Local) runsForRun() *runs.Store {
+	if l.discardRuns {
+		return nil
+	}
+	return l.runsStore
+}
+
 // Open opens (creating if necessary) the workspace's SQLite database, wires
 // the catalog/search/registry stack, runs the staleness check described in
 // PLAN §4 (unless opts.SkipStaleCheck), and — if opts.Watch is set — starts
@@ -257,6 +295,10 @@ func Open(ws *domain.Workspace, opts Options) (*Local, error) {
 		readOnlyServices: map[string]bool{},
 		gitMgr:           gitMgr,
 		gitSyncInterval:  gitSyncInterval,
+		callGuard:        opts.CallGuard,
+		readOnly:         opts.ReadOnly,
+		discardRuns:      opts.DiscardRuns,
+		disableUISteps:   opts.DisableUISteps,
 	}
 
 	if err := l.setupSemantic(cfg, opts); err != nil {

@@ -18,6 +18,9 @@ type memoryAPI struct{ l *Local }
 var _ engine.MemoryAPI = (*memoryAPI)(nil)
 
 func (m *memoryAPI) Create(ctx context.Context, mem domain.Memory) (*domain.Memory, error) {
+	if err := m.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	m.warnOnSecrets(mem.Text)
 	created, err := m.l.memStore.Create(ctx, mem)
 	if err != nil {
@@ -41,6 +44,9 @@ func (m *memoryAPI) Get(ctx context.Context, id string) (*domain.Memory, error) 
 }
 
 func (m *memoryAPI) Update(ctx context.Context, mem domain.Memory) (*domain.Memory, error) {
+	if err := m.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	m.warnOnSecrets(mem.Text)
 	// Fetched before Update so a subject.operation change (or a rescope,
 	// which is an Update under the hood — see cli/mcp's rescope verbs) also
@@ -65,6 +71,9 @@ func (m *memoryAPI) Update(ctx context.Context, mem domain.Memory) (*domain.Memo
 }
 
 func (m *memoryAPI) Delete(ctx context.Context, id string) error {
+	if err := m.l.checkWritable(); err != nil {
+		return err
+	}
 	// Fetched before Delete purely to learn which operation's memory_text
 	// needs refreshing afterward; best effort, nil on lookup failure.
 	existing, _ := m.l.memStore.Get(ctx, id)
@@ -436,6 +445,9 @@ func (l *Local) fillMemoryShipped(ctx context.Context, mems []domain.Memory) {
 // ... as Update does"). Moving to the tier a memory is already in is a
 // no-op that still returns the current item (with Shipped).
 func (m *memoryAPI) Move(ctx context.Context, id, tier string) (*domain.Memory, error) {
+	if err := m.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	existing, err := m.l.memStore.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -466,6 +478,9 @@ func (m *memoryAPI) Move(ctx context.Context, id, tier string) (*domain.Memory, 
 // result and emit memory.changed, the same finishing touches Move (tier)
 // gets for free by riding through Update.
 func (m *memoryAPI) MoveFolder(ctx context.Context, id, newFolder string) (*domain.Memory, error) {
+	if err := m.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	moved, err := m.l.memStore.MoveFolder(ctx, id, newFolder)
 	if err != nil {
 		return nil, err
@@ -489,6 +504,9 @@ func (m *memoryAPI) MoveFolder(ctx context.Context, id, newFolder string) (*doma
 // (FileStates already says unpushed or shipped -- Sapien never pushes, so
 // there is nothing left for a commit to do).
 func (m *memoryAPI) Commit(ctx context.Context, id, message string) (*domain.Memory, error) {
+	if err := m.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := m.l
 	existing, err := l.memStore.Get(ctx, id)
 	if err != nil {

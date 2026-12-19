@@ -61,7 +61,8 @@ func (r *runnerAPI) Call(ctx context.Context, req engine.CallRequest) (*domain.R
 	runOpts := runner.Options{
 		Env:             resolved,
 		Secrets:         l.secrets,
-		Runs:            l.runsStore,
+		Runs:            l.runsForRun(),
+		Guard:           l.callGuard,
 		Bus:             l.bus,
 		AllowProduction: req.AllowProduction,
 		Trigger:         req.Trigger,
@@ -91,6 +92,9 @@ func (r *runnerAPI) Cancel(ctx context.Context, runID string) error {
 // runFlow resolves f's environment and executes it through the shared
 // *runner.Runner, threading opts through to runner.Options.
 func (l *Local) runFlow(ctx context.Context, f *domain.Flow, opts engine.RunOptions) (*domain.Run, error) {
+	if l.disableUISteps && flowHasUIStep(f) {
+		return nil, errs.New(errs.Invalid, "ui steps are disabled on this server")
+	}
 	resolved, err := l.resolveRunEnv(ctx, opts.Environment)
 	if err != nil {
 		return nil, err
@@ -98,7 +102,8 @@ func (l *Local) runFlow(ctx context.Context, f *domain.Flow, opts engine.RunOpti
 	runOpts := runner.Options{
 		Env:               resolved,
 		Secrets:           l.secrets,
-		Runs:              l.runsStore,
+		Runs:              l.runsForRun(),
+		Guard:             l.callGuard,
 		Bus:               l.bus,
 		Observer:          opts.Observer,
 		ContinueOnFailure: opts.ContinueOnFailure,
@@ -208,4 +213,19 @@ func (l *Local) envsWithApp(app string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// flowHasUIStep reports whether any step of f, at any depth of a loop block
+// and in any phase, is a ui (device) step.
+func flowHasUIStep(f *domain.Flow) bool {
+	var any func(steps []domain.Step) bool
+	any = func(steps []domain.Step) bool {
+		for _, s := range steps {
+			if s.IsUI() || any(s.Steps) {
+				return true
+			}
+		}
+		return false
+	}
+	return any(f.Setup) || any(f.Steps) || any(f.Teardown)
 }

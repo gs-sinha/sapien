@@ -259,6 +259,9 @@ func (l *Local) setRepoFetchError(err error) {
 // gitsrc's own classified error, whose hint already covers the common
 // cases.
 func (r *repoAPI) Push(ctx context.Context) (*domain.RepoStatus, error) {
+	if err := r.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := r.l
 	status, err := l.gitMgr.RepoStatus(ctx, l.ws.Dir)
 	if err != nil {
@@ -535,6 +538,9 @@ func (r *repoAPI) Diff(ctx context.Context, path string) (*domain.RepoDiff, erro
 // flow/memory/example listing's Shipped state -- computed live from git,
 // never cached) reflects the commit immediately.
 func (r *repoAPI) Commit(ctx context.Context, paths []string, message string) (*domain.RepoCommitResult, error) {
+	if err := r.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := r.l
 	if len(paths) == 0 {
 		return nil, errs.New(errs.Invalid, "no paths given")

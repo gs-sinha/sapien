@@ -82,6 +82,9 @@ func (e *envAPI) Default(ctx context.Context) (string, error) {
 // SetDefault requires name to already exist and persists it as
 // ws.DefaultEnvironment.
 func (e *envAPI) SetDefault(ctx context.Context, name string) error {
+	if err := e.l.checkWritable(); err != nil {
+		return err
+	}
 	if name == "" {
 		return errs.New(errs.Invalid, "environment name is required").
 			WithHint("pass a name, e.g. `sapien env use local`")
@@ -96,6 +99,9 @@ func (e *envAPI) SetDefault(ctx context.Context, name string) error {
 // Secrets: values are never returned by any API (PLAN §20, §28).
 
 func (e *envAPI) SetSecret(ctx context.Context, name, value string) error {
+	if err := e.l.checkWritable(); err != nil {
+		return err
+	}
 	return e.l.secrets.Set(name, value)
 }
 
@@ -104,5 +110,8 @@ func (e *envAPI) ListSecrets(ctx context.Context) ([]string, error) {
 }
 
 func (e *envAPI) DeleteSecret(ctx context.Context, name string) error {
+	if err := e.l.checkWritable(); err != nil {
+		return err
+	}
 	return e.l.secrets.Delete(name)
 }

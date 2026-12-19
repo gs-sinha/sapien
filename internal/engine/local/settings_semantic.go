@@ -33,6 +33,9 @@ func (a *settingsAPI) GetSemantic(ctx context.Context) (*domain.SemanticSettings
 }
 
 func (a *settingsAPI) PutSemantic(ctx context.Context, req engine.SemanticPutRequest) (*domain.SemanticSettings, error) {
+	if err := a.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	return a.l.putSemanticSettings(ctx, req)
 }
 
@@ -54,6 +57,9 @@ func (a *settingsAPI) OllamaStatus(ctx context.Context, baseURL string) (*domain
 }
 
 func (a *settingsAPI) OllamaPull(ctx context.Context, req domain.OllamaPullRequest) error {
+	if err := a.l.checkWritable(); err != nil {
+		return err
+	}
 	return a.l.startOllamaPull(ctx, req)
 }
 

@@ -39,6 +39,7 @@ func (r *Runner) executeStep(ctx context.Context, ec *execCtx, step domain.Step,
 	var req runtime.Request
 	var haveReq bool
 	var resp *runtime.Response
+	var lastDoErr error
 	var assertions []domain.AssertionResult
 	attempts := 0
 
@@ -211,6 +212,44 @@ func (r *Runner) executeStep(ctx context.Context, ec *execCtx, step domain.Step,
 	}
 	haveReq = true
 
+	if g := ec.opts.Guard; g != nil {
+		hdrs := make(map[string]string, len(req.Headers))
+		for k, v := range req.Headers {
+			hdrs[k] = v
+		}
+		gc := &Call{
+			RunID:      ec.run.ID,
+			FlowID:     ec.run.FlowID,
+			StepID:     step.ID,
+			Trigger:    ec.opts.Trigger,
+			Operation:  op.ID,
+			Service:    op.ServiceID,
+			Env:        ec.opts.Env.Env.Name,
+			Production: ec.opts.Env.Env.Production,
+			Method:     req.Method,
+			URL:        req.URL,
+			Headers:    hdrs,
+			Body:       req.Body,
+		}
+		if gerr := g.Before(ctx, gc); gerr != nil {
+			return fail(domain.StepErrored, guardDenied(gerr))
+		}
+		if gc.Headers == nil {
+			gc.Headers = map[string]string{}
+		}
+		req.Headers = gc.Headers
+		sendStart := time.Now()
+		defer func() {
+			res := &CallResult{Duration: time.Since(sendStart), Err: lastDoErr}
+			if resp != nil && lastDoErr == nil {
+				res.Status = resp.Status
+				res.Headers = resp.Headers
+				res.Body = resp.BodyRaw
+			}
+			g.After(ctx, gc, res)
+		}()
+	}
+
 	pollInterval := defaultPollInterval
 	pollTimeout := defaultPollTimeout
 	if step.Poll != nil {
@@ -241,6 +280,7 @@ func (r *Runner) executeStep(ctx context.Context, ec *execCtx, step domain.Step,
 
 		var doErr error
 		resp, doErr = ec.client.Do(ctx, req)
+		lastDoErr = doErr
 		if doErr != nil {
 			if errs.CodeOf(doErr) == errs.Cancelled {
 				return fail(domain.StepCancelled, doErr)

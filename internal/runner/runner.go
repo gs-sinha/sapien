@@ -62,6 +62,10 @@ type Options struct {
 	// Resume configures a partial/resumed execution (engine.RunOptions'
 	// ResumeFrom/FromStep/UntilStep; PLAN §9). nil means a normal, full run.
 	Resume *Resume
+
+	// Guard, when set, is consulted before every HTTP step is sent and told
+	// the outcome afterwards. nil means no guard.
+	Guard CallGuard
 }
 
 // Resume configures Run to reuse an earlier run's step results and/or

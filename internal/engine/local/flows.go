@@ -267,6 +267,9 @@ func (f *flowAPI) Validate(ctx context.Context, yamlSrc string) (*domain.Validat
 // what they did (a file under <workspace>/flows), while every new caller
 // goes through CreateIn and gets the local tier by default.
 func (f *flowAPI) Create(ctx context.Context, yamlSrc string, path string) (*domain.Flow, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	return f.CreateIn(ctx, yamlSrc, engine.CreateFlowOptions{Path: path, OwnerKind: domain.FlowOwnerWorkspace})
 }
 
@@ -292,6 +295,9 @@ func (f *flowAPI) Create(ctx context.Context, yamlSrc string, path string) (*dom
 // cheaper to learn than a list of diagnostics for a file that was never
 // going to be saved.
 func (f *flowAPI) CreateIn(ctx context.Context, yamlSrc string, opts engine.CreateFlowOptions) (*domain.Flow, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := f.l
 	ownerKind, ownerID := normalizeFlowOwner(opts.OwnerKind, opts.OwnerID)
 	flowsDir, err := l.flowTierDir(ctx, ownerKind, ownerID)
@@ -373,6 +379,9 @@ func (f *flowAPI) CreateIn(ctx context.Context, yamlSrc string, opts engine.Crea
 // Rescope moves flow id to another tier with no commit option; it is
 // RescopeWith with a zero engine.RescopeOptions.
 func (f *flowAPI) Rescope(ctx context.Context, id string, ownerKind, ownerID string) (*domain.Flow, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	return f.RescopeWith(ctx, id, ownerKind, ownerID, engine.RescopeOptions{})
 }
 
@@ -403,6 +412,9 @@ func (f *flowAPI) Rescope(ctx context.Context, id string, ownerKind, ownerID str
 // rescope that reports failure would be harder to recover from than a
 // memory that Reindex or the next edit re-homes.
 func (f *flowAPI) RescopeWith(ctx context.Context, id string, ownerKind, ownerID string, opts engine.RescopeOptions) (*domain.Flow, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := f.l
 	existing, err := l.cat.GetFlowSummary(ctx, id)
 	if err != nil {
@@ -516,6 +528,9 @@ func (f *flowAPI) RescopeWith(ctx context.Context, id string, ownerKind, ownerID
 // "do not nest them by the flow's folder" -- so a plain folder move leaves
 // them exactly where they are, same as it always has.
 func (f *flowAPI) Move(ctx context.Context, id, newFolder string) (*domain.Flow, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := f.l
 	existing, err := l.cat.GetFlowSummary(ctx, id)
 	if err != nil {
@@ -699,6 +714,9 @@ func describeFlowOwner(ownerKind, ownerID string) string {
 // new source, saves it over the existing file, reindexes the flow's owner
 // (workspace or service), and emits flow.changed.
 func (f *flowAPI) Update(ctx context.Context, id string, yamlSrc string) (*domain.Flow, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := f.l
 	existing, err := l.cat.GetFlowSummary(ctx, id)
 	if err != nil {
@@ -770,6 +788,9 @@ func noteFlowOperationUse(ctx context.Context, l *Local, f *domain.Flow) {
 // that tier; a service-owned flow refuses with errs.Invalid (its canonical
 // copy lives in the service's repo).
 func (f *flowAPI) Delete(ctx context.Context, id string) error {
+	if err := f.l.checkWritable(); err != nil {
+		return err
+	}
 	l := f.l
 	existing, err := l.cat.GetFlowSummary(ctx, id)
 	if err != nil {
@@ -1103,6 +1124,9 @@ the memory ` + "`status: promoted`" + `.
 // commit -- nothing here ever pushes -- so it is set directly rather than
 // re-read through git a second time.
 func (f *flowAPI) Commit(ctx context.Context, id, message string) (*domain.FlowSummary, error) {
+	if err := f.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := f.l
 	existing, err := l.cat.GetFlowSummary(ctx, id)
 	if err != nil {

@@ -38,6 +38,9 @@ func (s *serviceAPI) Get(ctx context.Context, name string) (*domain.Service, err
 // rather than re-adding) and Add returns both the resulting Service (status
 // error) and the error.
 func (s *serviceAPI) Add(ctx context.Context, name string, src domain.Source) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := s.l
 	ref := domain.ServiceRef{Name: name, Source: src}
 	if ref.Source.Kind == domain.SourceLocal {
@@ -93,6 +96,9 @@ func (s *serviceAPI) Add(ctx context.Context, name string, src domain.Source) (*
 // Remove unregisters name: removes it from sapien.workspace.yaml, drops its
 // catalog rows, and forgets its stored fingerprint.
 func (s *serviceAPI) Remove(ctx context.Context, name string) error {
+	if err := s.l.checkWritable(); err != nil {
+		return err
+	}
 	l := s.l
 
 	removedOps, _ := l.cat.ListOperations(ctx, name)
@@ -184,6 +190,9 @@ func (l *Local) emit(typ domain.EventType, payload any) {
 // callers (and the harness in binding_test.go) already know the name and
 // trust the checkout.
 func (s *serviceAPI) Bind(ctx context.Context, name, path string) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	return s.BindWith(ctx, name, path, engine.BindOptions{})
 }
 
@@ -203,6 +212,9 @@ func (s *serviceAPI) Bind(ctx context.Context, name, path string) (*domain.Servi
 // surface as a confusing sync error days later with nothing pointing back
 // at the bind that caused it.
 func (s *serviceAPI) BindWith(ctx context.Context, name, path string, opts engine.BindOptions) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := s.l
 	dir, err := checkoutDir(path)
 	if err != nil {
@@ -398,6 +410,9 @@ func (l *Local) warnAboutOlderClone(ctx context.Context, name, dir string, co *d
 // Unbind removes name's override so it is read from its committed source
 // again -- a fetch of the managed clone, for a git source -- and resyncs.
 func (s *serviceAPI) Unbind(ctx context.Context, name string) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := s.l
 	ref, ok := findRef(l.ws, name)
 	if !ok {
@@ -429,6 +444,9 @@ func (s *serviceAPI) Unbind(ctx context.Context, name string) (*domain.Service, 
 // domain.ServiceRef.EffectiveSource, so it never disturbs the one every
 // other ref of the URL shares), reindex, restart the file watcher.
 func (s *serviceAPI) SetRef(ctx context.Context, name, ref string, scope string) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := s.l
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -505,6 +523,9 @@ func (l *Local) validateRemoteRef(ctx context.Context, url, ref string) error {
 // is also active). Refused (errs.Invalid) when there is no local ref
 // override to clear.
 func (s *serviceAPI) ClearRef(ctx context.Context, name string) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := s.l
 	if err := workspace.ClearLocalRef(l.ws, name); err != nil {
 		return nil, err
@@ -749,6 +770,9 @@ func checkoutDir(path string) (string, error) {
 // a git source, but a plain `service add <path>` still is" -- callers
 // (the CLI, MCP) use it to fall back automatically.
 func (s *serviceAPI) AddFromCheckout(ctx context.Context, name, path string, opts engine.AddFromCheckoutOptions) (*domain.Service, error) {
+	if err := s.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := s.l
 	dir, err := checkoutDir(path)
 	if err != nil {

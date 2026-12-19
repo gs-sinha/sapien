@@ -54,6 +54,9 @@ func (e *exampleAPI) Get(ctx context.Context, id string) (*domain.SavedExample, 
 // validates ex against the catalog and the example file schema, and writes
 // it via the store.
 func (e *exampleAPI) Create(ctx context.Context, ex domain.SavedExample) (*domain.SavedExample, error) {
+	if err := e.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	if ex.Verified != nil {
 		return nil, errs.New(errs.Invalid, "verified is set only by FromRun")
 	}
@@ -87,6 +90,9 @@ func (l *Local) reembedForExample(operation string) {
 // "keep existing" leniency for Update) and delegates to the store, which
 // moves the file if Scope changed.
 func (e *exampleAPI) Update(ctx context.Context, ex domain.SavedExample) (*domain.SavedExample, error) {
+	if err := e.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	checked := ex
 	if checked.Operation == "" {
 		existing, err := e.l.exStore.Get(ctx, ex.ID)
@@ -106,6 +112,9 @@ func (e *exampleAPI) Update(ctx context.Context, ex domain.SavedExample) (*domai
 }
 
 func (e *exampleAPI) Delete(ctx context.Context, id string) error {
+	if err := e.l.checkWritable(); err != nil {
+		return err
+	}
 	existing, _ := e.l.exStore.Get(ctx, id)
 	if err := e.l.exStore.Delete(ctx, id); err != nil {
 		return err
@@ -411,6 +420,9 @@ func hasKeyFold(m map[string]any, name string) bool {
 // request as sent (body, non-auth headers, path/query inputs recovered
 // from the URL) and the observed response as Expect (PLAN §34b).
 func (e *exampleAPI) FromRun(ctx context.Context, req engine.ExampleFromRun) (*domain.SavedExample, error) {
+	if err := e.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := e.l
 
 	run, err := l.Runs().Get(ctx, req.RunID)
@@ -688,6 +700,9 @@ func (l *Local) fillExampleShipped(ctx context.Context, exs []domain.SavedExampl
 // old one). Moving to the tier an example is already in is a no-op that
 // still returns the current item (with Shipped).
 func (e *exampleAPI) Move(ctx context.Context, id, tier string) (*domain.SavedExample, error) {
+	if err := e.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	existing, err := e.l.exStore.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -717,6 +732,9 @@ func (e *exampleAPI) Move(ctx context.Context, id, tier string) (*domain.SavedEx
 // move, and reindex; this wrapper fills in Shipped on the result, the same
 // finishing touch Move (tier) gets for free by riding through Update.
 func (e *exampleAPI) MoveFolder(ctx context.Context, id, newFolder string) (*domain.SavedExample, error) {
+	if err := e.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	moved, err := e.l.exStore.MoveFolder(ctx, id, newFolder)
 	if err != nil {
 		return nil, err
@@ -739,6 +757,9 @@ func (e *exampleAPI) MoveFolder(ctx context.Context, id, newFolder string) (*dom
 // Commit does not emit one; a caller that wants to learn about the commit
 // reads the returned example (its Shipped is ShipUnpushed).
 func (e *exampleAPI) Commit(ctx context.Context, id, message string) (*domain.SavedExample, error) {
+	if err := e.l.checkWritable(); err != nil {
+		return nil, err
+	}
 	l := e.l
 	existing, err := l.exStore.Get(ctx, id)
 	if err != nil {
